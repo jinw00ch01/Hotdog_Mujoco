@@ -22,7 +22,7 @@
 |---|---|
 | ![1층](docs/images/lidar_floor1.png) | ![2~10층](docs/images/floors.png) |
 
-## 지금 되는 것 (0~4단계)
+## 지금 되는 것 (0~5단계)
 
 - 파이썬 코드로 만드는 10층 건물 MJCF: 24 m x 14 m, 높이 27 m, 층마다 방 6개 · 복도 · 로비, 북동쪽 ㄷ자 계단 (단 높이 15 cm, 디딤판 28 cm)
 - 층별 용도 (주상복합): 1층 상가(편의점 · 카페 · 방재실), 2~6층 사무실(서버실 · 회의실 · 휴게실, 5층은 구내식당),
@@ -49,6 +49,8 @@
   그림에 실제로 찍힌 것만 감지되므로 가구에 가린 것, 다 꺼진 불은 보이지 않는다. 불 위치 오차는 중앙값 10 cm 다
 - 물대포 (아래 "물대포와 소화"): 노즐에서 물 구슬이 포물선으로 날아가고, 불에 맞은 구슬만큼 불의 HP 가 준다.
   벽이나 가구에 먼저 닿으면 튀고 만다. 구슬의 운동과 맞음 판정은 C++ 이다. 뷰어에서 `Space` 로 직접 쏠 수도 있다
+- ROS 2 Jazzy 와 웹 HUD (아래 "ROS 2 와 웹 HUD"): 시뮬레이터, C++ 임무 노드, HUD 가 따로 도는 노드가 되어 토픽으로만 주고받는다.
+  브라우저에서 지도 · 로봇 카메라 · 감지 알림 · 화재 현황을 실시간으로 보고, 임무를 멈추거나 이어 가게 할 수 있다
 
 ![계단 오르기](docs/images/walk_stairs.png)
 
@@ -102,6 +104,28 @@ ctest --test-dir build/cpp --output-on-failure
 ```
 
 텍스처는 처음 실행할 때 `build/textures/` 에 만들어진다 (내려받는 파일 없음).
+
+### ROS 2 로 실행
+
+ROS 2 Jazzy (`/opt/ros/jazzy`) 와 colcon 이 있어야 한다. 더 받는 패키지는 없다.
+
+```bash
+scripts/ros_up.sh
+```
+
+워크스페이스(`ros2/`)를 `build/ros2/` 에 빌드하고 시뮬레이터, 임무 노드, HUD 를 한꺼번에 띄운다.
+브라우저에서 <http://127.0.0.1:8080> 을 열면 HUD 가 나온다. `Ctrl-C` 로 모두 내린다.
+
+- `scripts/ros_up.sh top_floor:=2` 2층까지만, `return_home:=false` 꼭대기 층에서 끝
+- `autostart:=false` HUD 의 "임무 시작" 단추를 누를 때까지 기다린다
+- `rate:=0` 낼 수 있는 가장 빠른 속도로 (기본은 실제 속도인 1), `camera:=false` 카메라 그림을 내보내지 않는다
+- `detector:=truth` 카메라 그림 대신 정답 위치로 감지, `hud:=false` HUD 없이, `hud_port:=9000` 다른 포트
+- `exit_when_done:=true` 임무가 끝나면 결과를 적고 모두 내린다
+- `python3 scripts/ros_test.py` 위의 것을 1층만 가장 빠르게 돌리며 HUD 의 주소들과 임무 결과를 확인한다 (`--floors 10` 전체, `--manual-start` 시작 명령까지)
+- 따로 띄우려면 `scripts/ros_build.sh` 로 빌드하고 `source build/ros2/install/setup.bash` 를 한 뒤
+  `ros2 run hotdog_mission mission_node`, `ros2 run hotdog_hud hud`, `.venv/bin/python scripts/ros_sim.py` 를 각각 돌린다
+
+토픽은 이 컴퓨터 밖으로 나가지 않게 해 두었다 (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`). HUD 도 이 컴퓨터에서만 열린다.
 
 ## 보행 강화학습
 
@@ -180,7 +204,7 @@ uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r
 ```
 
 - `hotdog_core` 는 ROS 도 MuJoCo 도 모르는 C++17 라이브러리다. 시간, 로봇 자세, 감지 목록을 받아 속도 명령과 물대포 각도를 낸다.
-  그래서 가짜 로봇으로 단위 시험을 하고(`cpp/tests/test_core.cpp`), 5단계에서는 같은 라이브러리를 rclcpp 노드가 감싼다.
+  그래서 가짜 로봇으로 단위 시험을 하고(`cpp/tests/test_core.cpp`), 같은 소스를 ROS 2 임무 노드(rclcpp)가 그대로 쓴다.
 - 파이썬은 C ABI(`cpp/include/hotdog/c_api.h`)를 ctypes 로 부른다 (`hotdog/mission/core.py`). 바인딩 라이브러리를 따로 받지 않는다.
 - 지도: 층마다 10 cm 격자. 벽과 가구의 발자국을 MuJoCo 모델에서 뽑는다 (`hotdog/nav/gridmap.py`). 몸통이 지나가는 높이(6~75 cm)의
   "통행" 층과 카메라 · 물줄기 높이(85~125 cm)의 "시야" 층 둘이다. 불과 사람은 지도에 없고, 발견하면 그 자리가 피해 갈 원으로 추가된다.
@@ -312,6 +336,101 @@ C++ 라이브러리는 건물 모양을 모른다. 그래서 한 걸음(50 Hz)�
 | C++ 단위 시험: 벽이 사이에 있으면 | 불의 HP 그대로, 구슬은 모두 벽에서 튐 |
 | C++ 단위 시험: 꺼진 불 | 물을 더 받지 않고 구슬은 바닥에 떨어짐 |
 
+## ROS 2 와 웹 HUD
+
+![웹 HUD](docs/images/hud.png)
+
+2층에서 세 번째 불(#13)을 끄는 중인 HUD (실제 속도로 돌린 임무의 5분 50초 시점). 왼쪽은 2층 지도로, 지나온 길과 찾은 불 · 사람,
+라이다가 맞은 점이 보인다. 가운데 위는 Body 카메라와 감지 상자, 그 아래는 알림, 오른쪽은 화재 현황이다.
+
+같은 임무를 ROS 2 (Jazzy) 노드 셋으로 나눠 돌린다. 물리와 임무 판단이 서로 다른 프로세스에 있고, 토픽으로만 주고받는다.
+
+```
+hotdog_sim (파이썬, MuJoCo)                                       hotdog_mission (C++, rclcpp)
+┌───────────────────────────────┐  hotdog/odom (50 Hz)            ┌──────────────────────────────┐
+│ 물리, 보행 정책, 카메라 감지, │  hotdog/detections (5 Hz)       │ 임무 상태기계, 경로 계획     │
+│ 물 구슬                       │  hotdog/building (한 번)        │ (cpp/ 의 hotdog_core 소스를  │
+│                               │ ──────────────────────────────▶ │  그대로 함께 컴파일)         │
+│                               │ ◀────────────────────────────── │                              │
+└───────────────┬───────────────┘  hotdog/cmd_vel, hotdog/cannon  └───────────────┬──────────────┘
+                │ scan, imu, joint_states,                                        │ mission/status,
+                │ 카메라 그림, sim/truth                                          │ events, path
+                ▼                                                                 ▼
+┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ hotdog_hud (파이썬, rclpy + 표준 라이브러리 HTTP 서버)  ──▶  브라우저 (http://127.0.0.1:8080)  │
+└──────────────────────────────────────────────┬─────────────────────────────────────────────────┘
+                                               │ hotdog/mission/command (start · pause · resume)
+                                               ▼ hotdog_mission
+```
+
+- **`hotdog_mission`** (`ros2/hotdog_mission`, C++): `hotdog_core` 의 `Mission` 을 감싼 rclcpp 노드다. odom 을 받을 때마다 상태기계를
+  한 걸음 돌리고 속도 명령과 물대포 명령을 낸다. 시간은 odom 에 적힌 시각을 쓴다. 파이썬 쪽(ctypes)이 부르는 것과 같은 소스다.
+- **`hotdog_sim`** (`hotdog/ros/`, `scripts/ros_sim.py`, 파이썬): 창 없는 임무 실행과 같은 코드(`MissionRunner`)로 물리 · 보행 정책 ·
+  카메라 감지 · 물 구슬을 돌린다. 다른 점은 임무 상태기계 자리뿐이다. 같은 프로세스의 라이브러리 대신 토픽 너머의 임무 노드에 묻는다
+  (`hotdog/ros/bridge.py` 의 `RosBrain`). 가상환경의 MuJoCo 4 · numpy 2 와 시스템의 rclpy 를 한 프로세스에서 쓴다 (둘 다 파이썬 3.12).
+- **`hotdog_hud`** (`ros2/hotdog_hud`, 파이썬): 토픽을 모아 브라우저에 보여 준다. rosbridge 없이, 노드가 작은 HTTP 서버를 같이 띄운다.
+  표준 라이브러리와 rclpy 만 쓴다.
+- **`hotdog_msgs`** (`ros2/hotdog_msgs`): 감지(`Detection`, `DetectionArray`), 물대포 명령(`CannonCommand`), 임무 상태와 사건
+  (`MissionStatus`, `MissionObject`, `MissionEvent`), 건물 도면(`Building`, `FloorMap`).
+
+### 토픽
+
+| 토픽 | 타입 | 빈도 | 내는 노드 | 내용 |
+|---|---|---|---|---|
+| `hotdog/odom` | `nav_msgs/Odometry` | 50 Hz | sim | 몸통 자세(map 기준)와 속도(몸 기준) |
+| `hotdog/detections` | `hotdog_msgs/DetectionArray` | 5 Hz | sim | 카메라가 본 불 · 연기 · 사람: 세계 좌표, 크기, 거리, 그림 안의 상자 |
+| `hotdog/building` | `hotdog_msgs/Building` | 한 번 (늦게 붙어도 받음) | sim | 층마다의 격자 지도와 살필 곳, 계단, 돌아올 곳 |
+| `hotdog/cmd_vel` | `geometry_msgs/Twist` | 50 Hz | mission | 몸 기준 속도 명령. 보행 정책이 받는다 |
+| `hotdog/cannon` | `hotdog_msgs/CannonCommand` | 50 Hz | mission | 물대포 팬 · 틸트, 물 on/off, 이 명령을 만든 odom 의 시각 |
+| `hotdog/mission/status` | `hotdog_msgs/MissionStatus` | 10 Hz + 바뀔 때 | mission | 상태, 층, 끄는 불, 살필 곳 진행, 찾은 것 목록 |
+| `hotdog/mission/events` | `hotdog_msgs/MissionEvent` | 일어날 때 (지난 것도 받음) | mission | 불 발견 · 꺼짐, 사람 발견, 층 도착 같은 사건 |
+| `hotdog/mission/path` | `nav_msgs/Path` | 2 Hz | mission | 지금 따라가는 경로 |
+| `hotdog/mission/command` | `std_msgs/String` | 누를 때 | hud | `start`, `pause`, `resume` |
+| `hotdog/scan` | `sensor_msgs/LaserScan` | 10 Hz | sim | 2차원 라이다 360점 |
+| `hotdog/imu` | `sensor_msgs/Imu` | 50 Hz | sim | 자세, 각속도, 가속도 |
+| `hotdog/joint_states` | `sensor_msgs/JointState` | 50 Hz | sim | 다리 12개와 물대포 2개 관절의 각도 · 속도 · 힘 |
+| `hotdog/camera/image_raw/compressed` | `sensor_msgs/CompressedImage` | 10 Hz | sim | Body 카메라 (JPEG, 640x360) |
+| `hotdog/chase/image_raw/compressed` | `sensor_msgs/CompressedImage` | 10 Hz | sim | 추적 카메라 (JPEG, 640x360) |
+| `hotdog/sim/truth` | `std_msgs/String` (JSON) | 바뀔 때 | sim | 시뮬레이터만 아는 정답: 불의 HP, 사람 위치 (평가와 HUD 의 HP 막대용) |
+| `/tf`, `/tf_static`, `/clock` | | 50 Hz (`/tf_static` 은 한 번) | sim | map → base_link, 몸통에 붙은 센서들의 자리, 모의 시간 |
+
+빈도는 모의 시간 기준이다.
+
+### 발맞춤
+
+시뮬레이터와 임무 노드가 따로 돌면 명령이 한 박자씩 늦거나, 시뮬레이션을 빨리 돌릴 때 임무 노드가 따라오지 못할 수 있다.
+그래서 물대포 명령에 "이 명령을 만들 때 쓴 odom 의 시각" 을 적어 보내고, 시뮬레이터는 odom 을 내보낸 뒤 같은 시각이 적힌 답이
+올 때까지 물리 계산을 멈추고 기다린다. 한 틱에 0.3~0.6 ms 가 든다. 덕분에 실제 속도로 돌리든 가장 빠르게 돌리든 결과가 같고,
+한 프로세스로 돌린 것과도 거의 같다 (아래 표).
+임무 노드가 없거나 답이 0.2초 안에 안 오면 기다리지 않고 지나가며, 명령이 0.5초 넘게 끊기면 로봇을 세우고 물을 잠근다.
+
+시작할 때도 맞춘다. 시뮬레이터가 건물 도면을 보내면 임무 노드는 그 도면으로 임무를 준비하고 "준비됨" 상태를 알린다. 시뮬레이터는
+그것을 본 뒤에 첫 odom 을 보낸다. 임무 노드를 둔 채 시뮬레이터만 다시 띄워도 임무가 처음부터 다시 시작된다.
+
+### HUD
+
+- **지도**: 층을 고르거나 로봇을 따라간다. 벽과 가구, 살필 곳, 지나온 길, 갈 길, 라이다가 맞은 점, 카메라 시야, 물줄기 방향,
+  찾은 불(타는 중 · 꺼짐 · 포기) · 사람 · 연기가 그려진다.
+- **카메라**: Body 카메라나 추적 카메라의 영상 (MJPEG). Body 카메라 위에는 감지 상자와 거리가 겹쳐진다.
+- **알림**: 불 발견, 소화 시작, 불 꺼짐, 사람 발견, 층 도착 같은 사건이 새 것부터 쌓인다. 누르면 지도에서 그 자리를 보여 준다.
+- **화재 현황**: 찾은 불 · 끈 불 · 사람 · 연기의 수, 지금 끄는 불과 그 세기, 층별 현황.
+- **센서**: 속도, 회전, 몸통 기울기, 라이다로 잰 가장 가까운 장애물, 물대포 각도와 물 on/off, 이 층의 살필 곳 진행.
+- **단추**: 일시정지 · 계속 (`autostart:=false` 로 띄우면 임무 시작).
+
+HUD 가 보여 주는 것은 임무 노드가 "안다고 믿는 것" 이다. 불의 세기(HP)와 맨 아래의 정답 줄만 시뮬레이터가 알려 주는 값이고,
+화면에 그렇게 적혀 있다.
+
+### 결과
+
+| 시험 | 결과 |
+|---|---|
+| 1층, 카메라 감지와 카메라 영상 포함, 가장 빠르게 (`ros_test.py`) | 17개 항목 통과. 불 2곳 모두 끔, 사람 2명 모두 발견, 모의 시간 223초 (실제 133초), 걸은 거리 86 m. 제어 틱 11,165번 가운데 답을 놓친 틱 0, 답을 기다린 시간 평균 0.43 ms |
+| 10개 층 전체와 복귀, 카메라 감지, 가장 빠르게 (`ros_test.py --floors 10 --no-camera`) | 15개 항목 통과. 불 23곳 모두 끔, 사람 17명 모두 발견, 잘못 안 것 0, 걸린 곳 0, 모의 시간 42.9분, 걸은 거리 990 m. 제어 틱 128,812번 가운데 놓친 틱 0, 평균 0.38 ms |
+| 한 프로세스로 돌린 같은 임무 (위 "임무" 의 결과) | 1층 223초 · 86 m, 10개 층 43분 · 992 m. ROS 2 로 나눠 돌린 것과 거의 같다 |
+| 2층까지, 실제 속도, HUD 와 카메라 영상 (`ros_up.sh top_floor:=2`) | 불 5곳 모두 끔, 사람 4명 모두 발견, 배속 x1.0 유지. 제어 틱 25,297번 가운데 놓친 틱 0, 평균 0.57 ms, 카메라 그림 10,846장. 브라우저에서 층 고르기, 카메라 바꾸기, 알림 눌러 보기, 일시정지 · 계속을 확인 |
+| "임무 시작" 명령으로 시작 (`ros_test.py --manual-start`) | 19개 항목 통과. 명령 전에는 서서 기다리고, 명령을 받은 뒤 임무를 끝낸다 |
+| 임무 노드는 둔 채 시뮬레이터만 다시 띄우기 | 임무 노드가 새 도면을 받고 임무를 처음부터 다시 해서 두 번 모두 성공 |
+
 ## 구성
 
 | 경로 | 내용 |
@@ -337,8 +456,12 @@ C++ 라이브러리는 건물 모양을 모른다. 그래서 한 걸음(50 Hz)�
 | `hotdog/mission/` | C++ 라이브러리 바인딩(`core.py`), 살필 곳(`viewpoints.py`), 시뮬레이션과 잇는 실행기(`runner.py`), 물대포(`water.py`: C++ 물 구슬에 세계와의 충돌을 알려 주고 불의 HP 에 반영), 지도 그림(`report.py`) |
 | `hotdog/perception/camera.py` | 카메라 감지기: Body 카메라의 세그멘테이션 그림과 깊이로 불 · 연기 · 사람의 위치와 크기를 잰다. 감지 상자 그리기 |
 | `hotdog/perception/truth.py` | 정답 감지기 (그림 없이 시야각 · 거리 · 가림만 따진다. 비교와 빠른 시험용) |
+| `hotdog/ros/` | ROS 2 연결부: 가상환경에서 rclpy 쓰기(`env.py`), 임무 상태기계를 토픽 너머의 노드에 맡기는 `RosBrain`(`bridge.py`), 센서를 토픽으로 내보내는 시뮬레이터 노드(`sim.py`) |
+| `ros2/hotdog_msgs/` | ROS 2 메시지: 감지, 물대포 명령, 임무 상태 · 사건, 건물 도면 |
+| `ros2/hotdog_mission/` | C++ 임무 노드 (rclcpp). `cpp/` 의 `hotdog_core` 소스를 함께 컴파일한다. 전체를 띄우는 launch 파일 |
+| `ros2/hotdog_hud/` | 웹 HUD 노드 (rclpy + 표준 라이브러리 HTTP 서버)와 화면(`web/`: HTML · CSS · 자바스크립트, 바깥 라이브러리 없음) |
 | `policies/walk.npz` | 학습한 보행 정책 (관측 정규화 + MLP 가중치) |
-| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 단 높이별 평가(`eval_walk.py`), 건물 보행 시험(`walk_test.py`), 임무(`mission.py`), 카메라 감지 평가(`perception_test.py`) |
+| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 단 높이별 평가(`eval_walk.py`), 건물 보행 시험(`walk_test.py`), 임무(`mission.py`), 카메라 감지 평가(`perception_test.py`), ROS 2 빌드 · 실행 · 시험(`ros_build.sh`, `ros_up.sh`, `ros_sim.py`, `ros_test.py`) |
 
 ## 로드맵
 
@@ -349,12 +472,12 @@ C++ 라이브러리는 건물 모양을 모른다. 그래서 한 걸음(50 Hz)�
 | 2 | 층별 순찰 경로와 임무 상태기계 (수색 → 접근 → 소화 → 다음 층) | C++ | 완료 |
 | 3 | 카메라 인식: 불 · 연기 · 사람 (세그멘테이션 정답 → 필요하면 YOLO 학습) | Python | 완료 (YOLO 는 필요 없어 학습하지 않음) |
 | 4 | 소화: 노즐에서 물 구슬 발사, 맞으면 불 HP 감소 · 불꽃 축소 | C++ | 완료 |
-| 5 | ROS 2 Jazzy 브리지 + 웹 HUD (지도 · 카메라 · 감지 알림 · 화재 현황) | C++ / Python | 예정 |
+| 5 | ROS 2 Jazzy 브리지 + 웹 HUD (지도 · 카메라 · 감지 알림 · 화재 현황) | C++ / Python | 완료 |
 | 6 | 데모 영상, 마무리 | | 예정 |
 
-C++ 과 Python 을 함께 쓴다. 판단하는 쪽은 C++: 지도와 경로 계획, 임무 상태기계, 물 구슬과 소화, ROS 2 임무 노드(5단계).
+C++ 과 Python 을 함께 쓴다. 판단하는 쪽은 C++: 지도와 경로 계획, 임무 상태기계, 물 구슬과 소화, ROS 2 임무 노드.
 `hotdog_core` 라이브러리 하나를 파이썬 시뮬레이션(ctypes)과 rclcpp 노드가 함께 쓴다. 세계와 데이터 쪽은 Python: 월드 생성,
-물리 스텝과 화면(Filament 렌더러가 파이썬 쪽에 있다), RL 학습과 정책 추론, 카메라 인식, 웹 HUD.
+물리 스텝과 화면(Filament 렌더러가 파이썬 쪽에 있다), RL 학습과 정책 추론, 카메라 인식, 시뮬레이터 노드와 웹 HUD 노드(rclpy).
 
 ## 한계
 
@@ -375,4 +498,7 @@ C++ 과 Python 을 함께 쓴다. 판단하는 쪽은 C++: 지도와 경로 계�
   로봇 위치도 시뮬레이터 값을 그대로 쓴다. 가구가 임무 도중 밀려 옮겨져도 지도는 바뀌지 않는다.
 - 카메라 인식은 물체를 가려내는 일을 시뮬레이터의 세그멘테이션에 맡긴다. 그림에서 배운 감지기가 아니므로 헛것을 보거나
   종류를 헷갈리는 일이 없다. 깊이도 시뮬레이터의 정확한 값이다. 실제 카메라라면 둘 다 잡음이 있다.
+- ROS 2 쪽은 이 시뮬레이션을 노드로 나눈 것이다. 로봇 위치(odom)는 시뮬레이터의 정확한 값이고, SLAM 이나 Nav2 를 쓰지 않는다.
+  발맞춤은 시뮬레이터가 기다려 주기에 되는 일이라 실제 로봇에는 없다. 카메라 그림은 JPEG 으로만 내보낸다 (raw 는 내지 않는다).
+  HUD 는 화면에서 임무를 멈출 수 있어서 이 컴퓨터(127.0.0.1)에서만 열리게 했고, 로그인 같은 보호는 없다.
 - Go2 모델은 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) (BSD-3-Clause) 것을 그대로 쓰며 저장소에 넣지 않는다.

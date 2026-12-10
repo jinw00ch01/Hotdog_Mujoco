@@ -47,10 +47,12 @@ class MissionRunner:
     def __init__(self, scene: Scene, controller: WalkController | None = None,
                  animator: HazardAnimator | None = None, top_floor: int | None = None, return_home: bool = True,
                  walk_speed: float | None = None, verbose: bool = True, detector: str = "camera",
-                 fires: FireField | None = None, water: WaterJet | None = None):
+                 fires: FireField | None = None, water: WaterJet | None = None, brain=None):
         """detector: "camera" 는 Body 카메라 그림으로 찾고, "truth" 는 그림 없이 정답 위치에서 가림만 따진다.
 
         fires, water: 불의 상태와 물대포를 밖에서 만들어 넘길 수 있다 (뷰어가 임무 밖에서도 물을 쏘므로 같이 쓴다).
+        brain: 임무 상태기계를 만드는 함수 (Config 를 받는다). 없으면 같은 프로세스 안의 C++ 라이브러리(MissionCore)다.
+        ROS 2 로 돌릴 때는 hotdog/ros/bridge.py 의 RosBrain 이 들어가, 같은 일을 토픽 너머의 임무 노드에 맡긴다.
         """
         self.scene, self.verbose = scene, verbose
         m, d, cfg = scene.model, scene.data, scene.cfg
@@ -74,7 +76,7 @@ class MissionRunner:
         config.water_speed = WATER_SPEED
         if walk_speed:
             config.walk_speed = walk_speed
-        self.core = core.MissionCore(config)
+        self.core = (brain or core.MissionCore)(config)
         mujoco.mj_forward(m, d)
         self.grids: dict[int, FloorGrid] = build_grids(m, d, cfg)
         for floor, g in self.grids.items():

@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hotdog.mission import core
+from hotdog.mission.report import print_summary, succeeded
 from hotdog.mission.runner import MissionRunner
 from hotdog.mission.water import DROPS
 from hotdog.scene import make_scene
@@ -70,29 +70,14 @@ def main():
         print(f"영상: {args.video}")
     s = runner.summary()
     runner.close()
-    print(f"\n결과: {s['state']}  (모의 시간 {s['time']:.0f} 초 = {s['time'] / 60:.1f} 분, 실제 {wall:.0f} 초, "
-          f"걸은 거리 {s['distance']:.0f} m)")
-    print(f"  불: {s['fires_total']}곳 가운데 {s['fires_found']}곳 발견, {s['fires_out']}곳 꺼짐"
-          f" (포기 {s['fires_gave_up']}, 꺼졌다고 잘못 판단 {s['fires_wrongly_believed_out']},"
-          f" 헛것이나 두 번 센 것 {s['fires_extra']}, 위치 오차 평균 {s['fire_position_error']:.2f} m)")
-    print(f"  사람: {s['people_total']}명 가운데 {s['people_found']}명 발견"
-          f" (헛것이나 두 번 센 것 {s['people_extra']}, 위치 오차 평균 {s['person_position_error']:.2f} m)")
-    print(f"  연기: {s['smokes_total']}곳 가운데 {s['smokes_found']}곳 발견 (두 번 센 것 {s['smokes_extra']})")
-    print(f"  수색을 마친 층 {s['floors_done']}, 건너뛴 살필 곳 {s['viewpoints_skipped']}, 묶여서 물러난 횟수 {s['stuck']}")
-    hit = 100.0 * s["drops_on_fire"] / max(s["drops_fired"], 1)
-    print(f"  물을 쏜 시간 {s['spray_time']:.0f} 초, 물 구슬 {s['drops_fired']}개 가운데 불에 맞은 것 "
-          f"{s['drops_on_fire']}개 ({hit:.0f}%)")
-    print(f"  소화를 시작해서 꺼질 때까지 중앙값 {s['douse_time_median']:.1f} 초 (최대 {s['douse_time_max']:.1f} 초), "
-          f"그동안 쏜 구슬의 {100 * s['douse_hit_ratio']:.0f}% 가 맞음 (가장 낮은 불 {100 * s['douse_hit_ratio_min']:.0f}%)")
+    print_summary(s, wall)
     if args.map:
         from hotdog.mission.report import draw_map
         draw_map(runner, args.map_floors or None, scale=args.map_scale).save(args.map)
         print(f"지도: {args.map}")
     if args.json:
         args.json.write_text(json.dumps(s, ensure_ascii=False, indent=2))
-    ok = (s["state"] == core.STATES[core.DONE] and s["fires_out"] == s["fires_total"]
-          and s["people_found"] == s["people_total"] and s["fires_wrongly_believed_out"] == 0
-          and s["fires_extra"] == 0 and s["people_extra"] == 0)
+    ok = succeeded(s)
     print("성공" if ok else "실패", flush=True)
     sys.stdout.flush()
     os._exit(0 if ok else 1)
