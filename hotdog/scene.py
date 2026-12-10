@@ -17,7 +17,7 @@ from .world.layout import default_props
 from .world.props import Prop, prop_assets, props_xml, street_xml
 
 
-ROBOT_PREFIX = "go2/"     # 로봇 쪽 이름은 모두 go2/base, go2/front_cam 처럼 붙는다
+ROBOT_PREFIX = "go2/"     # 로봇 쪽 이름은 모두 go2/base, go2/body_cam 처럼 붙는다
 
 
 @dataclass
