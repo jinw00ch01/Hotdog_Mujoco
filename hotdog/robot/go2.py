@@ -1,4 +1,4 @@
-"""Unitree Go2 (MuJoCo Menagerie) + 물대포 마운트 + 전방 카메라."""
+"""Unitree Go2 (MuJoCo Menagerie) + 물대포 마운트 + 전방 카메라 + 라이다 + IMU."""
 
 from __future__ import annotations
 
@@ -7,6 +7,9 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
+
+from ..sensors.imu import Imu
+from ..sensors.lidar import Lidar
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -75,6 +78,18 @@ def go2_spec() -> mujoco.MjSpec:
                   rgba=[0.85, 0.15, 0.1, 1], mass=0.2, **no_collide)
     tilt.add_site(name="nozzle", pos=[0.17, 0, 0], size=[0.012, 0.012, 0.012], rgba=[0.2, 0.6, 1, 1])
 
+    # 라이다: 물탱크 위 원통. 실제 거리 계산은 hotdog/sensors/lidar.py 가 이 사이트에서 한다.
+    base.add_geom(name="lidar_geom", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[-0.1, 0, 0.145],
+                  size=[0.045, 0.03, 0], rgba=[0.1, 0.1, 0.12, 1], mass=0.3, **no_collide)
+    base.add_site(name="lidar", pos=[-0.1, 0, 0.15], size=[0.01, 0.01, 0.01], rgba=[0, 1, 1, 1])
+
+    # IMU: Go2 모델에 원래 있는 imu 사이트에 센서를 붙인다
+    site = mujoco.mjtObj.mjOBJ_SITE
+    spec.add_sensor(name="imu_quat", type=mujoco.mjtSensor.mjSENS_FRAMEQUAT, objtype=site, objname="imu")
+    spec.add_sensor(name="imu_gyro", type=mujoco.mjtSensor.mjSENS_GYRO, objtype=site, objname="imu")
+    spec.add_sensor(name="imu_accel", type=mujoco.mjtSensor.mjSENS_ACCELEROMETER, objtype=site,
+                    objname="imu")
+
     for joint in ("cannon_pan_joint", "cannon_tilt_joint"):
         act = spec.add_actuator(name=joint.removesuffix("_joint"), target=joint,
                                 trntype=mujoco.mjtTrn.mjTRN_JOINT)
@@ -91,6 +106,8 @@ class Go2:
         self.prefix = prefix
         self.front_cam = prefix + "front_cam"
         self.nozzle_site = model.site(prefix + "nozzle").id
+        self.imu = Imu(model, prefix)
+        self.lidar = Lidar(model, prefix + "lidar", exclude_body=prefix + "base")
         self.base_qadr = model.joint(model.body(prefix + "base").jntadr[0]).qposadr[0]
         self.base_vadr = model.joint(model.body(prefix + "base").jntadr[0]).dofadr[0]
         self.leg_qadr = np.array([model.joint(prefix + j).qposadr[0] for j in LEG_JOINTS])
