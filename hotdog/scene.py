@@ -10,6 +10,8 @@ import mujoco
 from .robot.go2 import Go2, go2_spec
 from .world.building import BuildingConfig, building_xml
 from .world.hazards import HAZARD_ASSETS, Scenario, default_scenario, hazards_xml
+from .world.layout import default_props
+from .world.props import PROP_ASSETS, Prop, props_xml, street_xml
 
 
 ROBOT_PREFIX = "go2/"     # 로봇 쪽 이름은 모두 go2/base, go2/front_cam 처럼 붙는다
@@ -53,10 +55,14 @@ class Scene:
 
 
 def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = None,
-               hazards: bool = True, spawn: Spawn | str = "entrance") -> Scene:
+               hazards: bool = True, spawn: Spawn | str = "entrance",
+               props: list[Prop] | None = None) -> Scene:
+    """props=None 이면 기본 가구 배치, [] 이면 빈 건물."""
     cfg = cfg or BuildingConfig()
-    scenario = scenario if scenario is not None else (default_scenario() if hazards else Scenario())
-    xml = building_xml(cfg, extra_worldbody=hazards_xml(cfg, scenario), extra_asset=HAZARD_ASSETS)
+    scenario = scenario if scenario is not None else (default_scenario(cfg) if hazards else Scenario())
+    props = default_props(cfg) if props is None else props
+    world = "\n    ".join([street_xml(cfg), props_xml(cfg, props), hazards_xml(cfg, scenario)])
+    xml = building_xml(cfg, extra_worldbody=world, extra_asset=HAZARD_ASSETS + PROP_ASSETS)
     spec = mujoco.MjSpec.from_string(xml)
     spec.attach(go2_spec(), frame=spec.worldbody.add_frame(), prefix=ROBOT_PREFIX)
     model = spec.compile()

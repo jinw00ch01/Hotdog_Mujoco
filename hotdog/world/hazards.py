@@ -48,27 +48,51 @@ class Scenario:
     people: list[Person] = field(default_factory=list)
 
 
-def default_scenario() -> Scenario:
-    return Scenario(
-        fires=[
-            Fire("fire_1f_s2", 1, 5.3, 1.2, scale=0.7),
-            Fire("fire_2f_n2", 2, 5.4, 6.8, scale=1.0),
-            Fire("fire_2f_s1", 2, 1.2, 1.0, scale=0.8),
-            Fire("fire_3f_lobby", 3, 10.3, 2.2, scale=1.3),
-        ],
-        smokes=[
-            Smoke("smoke_1f", 1, 5.0, 2.0, 1.2),
-            Smoke("smoke_2f_a", 2, 5.0, 6.0, 1.6),
-            Smoke("smoke_2f_b", 2, 2.0, 2.0, 1.4),
-            Smoke("smoke_3f_a", 3, 9.5, 2.5, 2.2),
-            Smoke("smoke_3f_b", 3, 4.0, 4.0, 1.8),
-        ],
-        people=[
-            Person("person_1f", 1, 1.6, 6.6, yaw=-0.6),
-            Person("person_2f", 2, 5.6, 1.6, yaw=1.2, lying=True, shirt="0.75 0.2 0.2 1"),
-            Person("person_3f", 3, 1.4, 6.4, yaw=0.3, lying=True, shirt="0.2 0.6 0.3 1"),
-        ],
-    )
+def default_scenario(cfg: BuildingConfig | None = None) -> Scenario:
+    """기본 화재 시나리오. 좌표는 방 안 (u, v) 로 적는다 (layout.py 참고)."""
+    from .layout import room_frame
+
+    cfg = cfg or BuildingConfig()
+    sc = Scenario()
+
+    def spot(room, u, v, yaw=0.0):
+        return room_frame(cfg, room).at(u, v, yaw)
+
+    def fire(floor, room, u, v, scale, smoke=1.6):
+        x, y, _ = spot(room, u, v)
+        name = f"fire_{floor}f_{room.lower()}"
+        sc.fires.append(Fire(name, floor, x, y, scale=scale))
+        sc.smokes.append(Smoke(name.replace("fire", "smoke"), floor, x + 0.3, y - 0.2, smoke))
+
+    def person(floor, room, u, v, yaw=0.0, lying=False, shirt="0.15 0.35 0.75 1"):
+        x, y, wyaw = spot(room, u, v, yaw)
+        sc.people.append(Person(f"person_{floor}f_{room.lower()}", floor, x, y, wyaw, lying, shirt))
+
+    lobby = cfg.rooms()["lobby"]
+    lx, ly = lobby[0], lobby[2]
+
+    fire(1, "S3", 4.2, 4.5, 0.9)
+    fire(1, "S2", 2.8, 3.9, 0.7, smoke=1.3)
+    person(1, "S1", 2.8, 2.2, yaw=1.0)
+    person(1, "N3", 2.8, 2.8, yaw=0.4, lying=True, shirt="0.8 0.65 0.15 1")
+
+    fire(2, "N1", 2.8, 4.9, 1.0, smoke=2.0)
+    fire(2, "S2", 2.8, 3.4, 0.8)
+    sc.fires.append(Fire("fire_2f_lobby", 2, lx + 5.5, ly + 6.3, scale=0.9))
+    sc.smokes.append(Smoke("smoke_2f_lobby", 2, lx + 5.0, ly + 6.0, 2.0))
+    person(2, "S1", 2.8, 2.9, yaw=1.2, lying=True, shirt="0.75 0.2 0.2 1")
+    person(2, "N3", 2.6, 1.9, yaw=-0.8)
+
+    fire(3, "S3", 4.7, 4.0, 1.1, smoke=2.0)
+    fire(3, "N2", 3.4, 2.6, 0.8)
+    sc.fires.append(Fire("fire_3f_lobby", 3, lx + 5.0, ly + 3.4, scale=1.4))
+    sc.smokes.append(Smoke("smoke_3f_lobby", 3, lx + 4.0, ly + 4.0, 2.8))
+    sc.fires.append(Fire("fire_3f_corridor", 3, 8.4, cfg.size_y / 2, scale=0.6))
+    sc.smokes.append(Smoke("smoke_3f_corridor", 3, 8.0, cfg.size_y / 2, 2.2))
+    person(3, "S1", 2.8, 2.9, yaw=0.3, lying=True, shirt="0.2 0.6 0.3 1")
+    person(3, "N3", 1.6, 2.4, yaw=-0.5, shirt="0.55 0.3 0.65 1")
+    sc.people.append(Person("person_3f_lobby", 3, lx + 1.6, ly + 8.2, 0.9, True, "0.9 0.9 0.9 1"))
+    return sc
 
 
 HAZARD_ASSETS = """
