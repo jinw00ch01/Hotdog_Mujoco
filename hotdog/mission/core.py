@@ -26,9 +26,10 @@ KINDS = ["불", "연기", "사람"]
 ACTIVE, EXTINGUISHED, GAVE_UP = 0, 1, 2
 EVENTS = ["임무 시작", "층 수색 시작", "불 발견", "연기 발견", "사람 발견", "소화 시작", "불 꺼짐", "소화 포기",
           "불이 다시 보임", "살필 곳 건너뜀", "층 수색 끝", "계단 진입", "층 도착", "복귀 시작", "임무 완료",
-          "넘어짐", "묶여서 물러남", "임무 실패"]
+          "넘어짐", "묶여서 물러남", "임무 실패", "계단에서 굳어 잠깐 섬"]
 (EV_START, EV_FLOOR_START, EV_FIRE, EV_SMOKE, EV_PERSON, EV_EXT_START, EV_FIRE_OUT, EV_GIVE_UP, EV_REIGNITE,
- EV_SKIP, EV_FLOOR_DONE, EV_STAIRS_START, EV_STAIRS_DONE, EV_RETURN, EV_DONE, EV_FELL, EV_STUCK, EV_FAILED) = range(18)
+ EV_SKIP, EV_FLOOR_DONE, EV_STAIRS_START, EV_STAIRS_DONE, EV_RETURN, EV_DONE, EV_FELL, EV_STUCK, EV_FAILED,
+ EV_STAIRS_STALL) = range(19)
 
 
 class Config(C.Structure):

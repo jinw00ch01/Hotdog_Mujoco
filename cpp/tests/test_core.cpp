@@ -285,6 +285,69 @@ static void test_mission() {
   CHECK(mission.map(1)->clearance(person) == 0.0);
 }
 
+// 계단 위에서 굳는 가짜 로봇: 굳으면 움직이라는 명령을 듣지 않고, 서 있으라는 명령을 0.5초 받아야 풀린다.
+// thaws 가 false 면 끝내 풀리지 않는다.
+static void run_stairs_stall(bool thaws, int& stalls, State& end) {
+  const Ascii a(kTwoRooms);
+  MissionConfig cfg;
+  cfg.floors = 2;
+  cfg.top_floor = 2;
+  cfg.return_home = false;
+  Mission mission(cfg);
+  for (int f = 1; f <= 2; ++f) {
+    mission.set_floor_map(f, a.map());
+    mission.set_viewpoints(f, {{Ascii::at(18, 2), true, 0}});
+  }
+  const Vec2 a_foot = Ascii::at(20, 8), a_top = Ascii::at(21.5, 8), b_top = Ascii::at(21.5, 9.5),
+             b_foot = Ascii::at(20, 9.5);
+  mission.set_stairs(a_foot, a_top, b_top, b_foot);
+  mission.set_home(Ascii::at(1.5, 1.5));
+  Robot robot{Ascii::at(1.5, 1.5), 0.0};
+  mission.start(1, robot.pos, 0.0);
+
+  const double dt = 0.02;
+  bool on_stairs = false, frozen = false, froze_once = false;
+  double still = 0.0;
+  stalls = 0;
+  Output out;
+  for (int step = 0; step < 60000; ++step) {
+    Input in;
+    in.time = step * dt;
+    in.x = robot.pos.x;
+    in.y = robot.pos.y;
+    in.yaw = robot.yaw;
+    out = mission.step(in);
+    Event e;
+    while (mission.poll_event(e)) {
+      if (e.type == EventType::StairsStart) on_stairs = true;
+      if (e.type == EventType::StairsDone) on_stairs = false;
+      if (e.type == EventType::StairsStall) ++stalls;
+    }
+    if (on_stairs && !froze_once && dist(robot.pos, a_foot) > 0.6) frozen = froze_once = true;
+    const bool rest = std::fabs(out.cmd.vx) < 1e-9 && std::fabs(out.cmd.vy) < 1e-9 && std::fabs(out.cmd.wz) < 1e-9;
+    if (frozen) {
+      still = rest ? still + dt : 0.0;
+      if (thaws && still >= 0.5) frozen = false;
+    } else {
+      robot.move(out.cmd, dt);
+    }
+    if (out.state == State::Done || out.state == State::Failed) break;
+  }
+  end = out.state;
+}
+
+static void test_stairs_stall() {
+  std::printf("stairs stall\n");
+  int stalls = 0;
+  State end = State::Idle;
+  run_stairs_stall(true, stalls, end);
+  CHECK(end == State::Done);                 // 잠깐 섰다가 풀려서 임무를 마친다
+  CHECK(stalls == 1);
+  run_stairs_stall(false, stalls, end);
+  CHECK(end == State::Failed);               // 끝내 안 풀리면 계단 시간 한도에서 끝낸다
+  CHECK(stalls >= 5 && stalls <= 13);        // 60초 동안 (4초 기다림 + 1초 섬) 을 되풀이
+}
+
 static void test_fall_and_aim() {
   std::printf("fall, aim\n");
   const Ascii a(kTwoRooms);
@@ -440,6 +503,7 @@ int main() {
   test_planner();
   test_follower();
   test_mission();
+  test_stairs_stall();
   test_fall_and_aim();
   test_water();
   if (g_failed != 0) {

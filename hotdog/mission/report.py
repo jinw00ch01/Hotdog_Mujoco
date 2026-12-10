@@ -82,7 +82,8 @@ def print_summary(s: dict, wall: float) -> None:
     print(f"  사람: {s['people_total']}명 가운데 {s['people_found']}명 발견"
           f" (헛것이나 두 번 센 것 {s['people_extra']}, 위치 오차 평균 {s['person_position_error']:.2f} m)")
     print(f"  연기: {s['smokes_total']}곳 가운데 {s['smokes_found']}곳 발견 (두 번 센 것 {s['smokes_extra']})")
-    print(f"  수색을 마친 층 {s['floors_done']}, 건너뛴 살필 곳 {s['viewpoints_skipped']}, 묶여서 물러난 횟수 {s['stuck']}")
+    print(f"  수색을 마친 층 {s['floors_done']}, 건너뛴 살필 곳 {s['viewpoints_skipped']}, 묶여서 물러난 횟수 {s['stuck']},"
+          f" 계단에서 굳어 잠깐 선 횟수 {s.get('stairs_stalls', 0)}")
     hit = 100.0 * s["drops_on_fire"] / max(s["drops_fired"], 1)
     print(f"  물을 쏜 시간 {s['spray_time']:.0f} 초, 물 구슬 {s['drops_fired']}개 가운데 불에 맞은 것 "
           f"{s['drops_on_fire']}개 ({hit:.0f}%)")
