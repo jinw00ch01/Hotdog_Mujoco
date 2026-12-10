@@ -89,10 +89,13 @@ def print_summary(s: dict, wall: float) -> None:
     print(f"  소화를 시작해서 꺼질 때까지 중앙값 {s['douse_time_median']:.1f} 초 (최대 {s['douse_time_max']:.1f} 초), "
           f"그동안 쏜 구슬의 {100 * s['douse_hit_ratio']:.0f}% 가 맞음 (가장 낮은 불 {100 * s['douse_hit_ratio_min']:.0f}%)",
           flush=True)
+    if s.get("physics_warnings"):
+        print(f"  물리 경고: {s['physics_warnings']}" + ("  (물리가 튀었다: 결과를 믿을 수 없다)" if s["physics_diverged"] else ""),
+              flush=True)
 
 
 def succeeded(s: dict) -> bool:
-    """임무를 끝까지 마쳤고, 불을 모두 껐고, 사람을 모두 찾았고, 잘못 안 것이 없는가."""
+    """임무를 끝까지 마쳤고, 불을 모두 껐고, 사람을 모두 찾았고, 잘못 안 것이 없고, 물리가 튀지 않았는가."""
     return (s["state"] == core.STATES[core.DONE] and s["fires_out"] == s["fires_total"]
             and s["people_found"] == s["people_total"] and s["fires_wrongly_believed_out"] == 0
-            and s["fires_extra"] == 0 and s["people_extra"] == 0)
+            and s["fires_extra"] == 0 and s["people_extra"] == 0 and not s.get("physics_diverged", False))
