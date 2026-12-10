@@ -14,8 +14,8 @@ constexpr double kStandReach = 0.25;
 double association_radius(Kind kind) {
   switch (kind) {
     case Kind::Fire: return 1.0;
-    case Kind::Person: return 1.2;
-    default: return 2.5;
+    case Kind::Person: return 2.0;          // 누운 사람은 일부만 보이면 중심 어림이 1 m 가까이 어긋난다
+    default: return 3.5;                    // 연기는 넓게 퍼져 있고 일부만 보여서 중심 어림이 크게 흔들린다
   }
 }
 
@@ -162,6 +162,7 @@ void Mission::set_keepout(Object& o) {
   const double margin = o.kind == Kind::Fire ? cfg_.fire_margin : cfg_.person_margin;
   o.keepout = map.add_keepout(o.pos, o.size + margin);
   o.keepout_pos = o.pos;
+  o.keepout_size = o.size;
   replan_ = true;
 }
 
@@ -193,7 +194,10 @@ void Mission::absorb(const Input& in) {
     }
     o->last_seen = now_;
     o->hits = std::min(o->hits + 1, 10);                 // 처음 몇 번은 평균을 내며 위치를 다듬는다
-    const double w = 1.0 / o->hits;
+    // 크게 보일수록 온전히 본 것이다. 지금까지 가장 온전한 모습이면 크게 믿고, 일부만 보인 것은 조금만 믿는다.
+    const double q = o->size > 1e-6 ? std::min(d.size / o->size, 1.0) : 1.0;
+    double w = q * q / o->hits;
+    if (d.size > o->size) w = std::max(w, 0.5);
     o->pos = o->pos + (Vec2{d.x, d.y} - o->pos) * w;
     o->z += (d.z - o->z) * w;
     o->size = std::max(o->size, d.size);
@@ -205,8 +209,8 @@ void Mission::absorb(const Input& in) {
         set_keepout(*o);
         emit(EventType::Reignite, o->floor, o->id, o->pos);
       }
-    } else if (o->keepout >= 0 && dist(o->pos, o->keepout_pos) > 0.25) {
-      set_keepout(*o);
+    } else if (o->keepout >= 0 && (dist(o->pos, o->keepout_pos) > 0.25 || o->size > o->keepout_size + 0.1)) {
+      set_keepout(*o);                                   // 더 잘 보여서 위치나 크기 어림이 달라졌다
     }
   }
 }
@@ -379,6 +383,7 @@ bool Mission::pick_standoff(const Object& fire, Vec2& out) const {
       if (!fl.reached(idx)) continue;
       if (!map.sight(p, fire.pos, fire.size + 0.15)) continue;
       double score = fl.cost[idx] + 2.0 * std::fabs(dr);
+      if (!map.open(p, fire.pos, fire.size + 0.15)) score += 6.0;  // 낮은 가구 너머로는 불 밑동이 가린다
       if (avoid_ && dist(p, avoid_pos_) < 1.0) score += 50.0;     // 방금 불이 안 보였던 자리는 피한다
       if (score < best) {
         best = score;

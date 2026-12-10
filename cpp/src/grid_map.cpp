@@ -100,19 +100,28 @@ bool GridMap::line_clear(Vec2 a, Vec2 b, double min_clearance) const {
   return true;
 }
 
-bool GridMap::sight(Vec2 a, Vec2 b, double skip_end) const {
+namespace {
+
+// a 에서 b 까지 (끝의 skip_end 미터는 빼고) layer 에 막힌 칸이 없는가.
+bool ray_free(const GridMap& map, const std::vector<std::uint8_t>& layer, Vec2 a, Vec2 b, double skip_end) {
   const double len = dist(a, b);
   if (len <= skip_end) return true;
-  const int n = std::max(1, static_cast<int>(std::ceil(len / (0.5 * res_))));
+  const int n = std::max(1, static_cast<int>(std::ceil(len / (0.5 * map.res()))));
   for (int k = 0; k <= n; ++k) {
     const double s = len * k / n;
     if (s > len - skip_end) break;
     const Vec2 p = a + (b - a) * (s / len);
     int ix, iy;
-    if (!to_cell(p, ix, iy)) return false;
-    if (high_[index(ix, iy)]) return false;
+    if (!map.to_cell(p, ix, iy)) return false;
+    if (layer[map.index(ix, iy)]) return false;
   }
   return true;
 }
+
+}  // namespace
+
+bool GridMap::sight(Vec2 a, Vec2 b, double skip_end) const { return ray_free(*this, high_, a, b, skip_end); }
+
+bool GridMap::open(Vec2 a, Vec2 b, double skip_end) const { return ray_free(*this, static_, a, b, skip_end); }
 
 }  // namespace hotdog

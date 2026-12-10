@@ -100,10 +100,30 @@ Flood search(const GridMap& map, Vec2 start, const PlanParams& p, int goal_idx) 
   return out;
 }
 
+// 목표 칸에 닿을 수 없을 때 대신 갈 칸. 가깝기만 한 칸이 아니라 둘레가 조금 트인 칸을 고른다.
+// 벽이나 접근 금지 원에 바짝 붙은 칸에서는 제자리 돌기도, 거기서 문으로 나가기도 어렵다.
 int goal_cell(const GridMap& map, const Flood& f, Vec2 goal, const PlanParams& p) {
   int gx, gy;
   if (map.to_cell(goal, gx, gy) && f.reached(map.index(gx, gy))) return map.index(gx, gy);
-  return nearest_cell(map, goal, p.goal_snap, [&](int i) { return f.reached(i); });
+  map.to_cell(goal, gx, gy);
+  const int r = static_cast<int>(std::ceil(p.goal_snap / map.res()));
+  const double roomy = 0.5 * (p.radius + p.comfort);
+  int best = -1;
+  double best_score = 1e18;
+  for (int iy = gy - r; iy <= gy + r; ++iy) {
+    for (int ix = gx - r; ix <= gx + r; ++ix) {
+      if (!map.inside(ix, iy)) continue;
+      const int idx = map.index(ix, iy);
+      const double d = dist(map.to_world(ix, iy), goal);
+      if (d > p.goal_snap || !f.reached(idx)) continue;
+      const double score = d + 3.0 * std::max(0.0, roomy - map.clearance(idx));
+      if (score < best_score) {
+        best_score = score;
+        best = idx;
+      }
+    }
+  }
+  return best;
 }
 
 // 꺾이는 점만 남긴다: 건너뛴 선분이 원래 길의 양 끝보다 벽에 더 붙지 않을 때만 건너뛴다.

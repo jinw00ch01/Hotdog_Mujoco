@@ -46,6 +46,8 @@ class HOTDOG_API GridMap {
   bool line_clear(Vec2 a, Vec2 b, double min_clearance) const;
   // a 에서 b 가 보이는가 (높은 장애물만 가린다. 끝점에서 skip_end 미터는 보지 않는다).
   bool sight(Vec2 a, Vec2 b, double skip_end = 0.0) const;
+  // a 와 b 사이에 낮은 가구도 없는가 (접근 금지 원은 따지지 않는다). 낮은 카메라가 바닥의 불을 온전히 보려면 필요하다.
+  bool open(Vec2 a, Vec2 b, double skip_end = 0.0) const;
 
  private:
   void rebuild();

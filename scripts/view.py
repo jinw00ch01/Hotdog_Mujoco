@@ -11,10 +11,12 @@
     python scripts/view.py --classic       # 예전 MuJoCo 기본 뷰어(고전 OpenGL)로 보기
     python scripts/view.py --stand         # 학습한 보행 정책 대신 제자리 서 있기 제어기
     python scripts/view.py --mission       # 수색 · 진압 임무를 바로 시작 (--view chase 와 함께 보면 좋다)
+    python scripts/view.py --view body --boxes   # Body 카메라 시점에 감지 상자(불 · 연기 · 사람)를 그린다
 
 조작: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 를 누르면 위아래), 휠 확대/축소.
 키: 1~9, 0 로봇을 그 층으로 (0 은 10층) · PageUp/PageDown 한 층 위/아래 · E 출입구 앞 · S 1층 계단 앞
     C 시점 바꾸기 (자유 → 추적 → Body) · F 로봇 따라가기 · L 라이다 점 켜고 끄기 · Esc 종료
+    B Body 카메라 시점에서 감지 상자 켜고 끄기
 걷기 (policies/walk.npz 가 있을 때): 방향키 ↑↓ 앞뒤, ←→ 제자리 회전, Shift+←→ 옆걸음, 누르는 동안만 움직인다.
     U 계단으로 한 층 올라가기 · D 한 층 내려가기 (계단 앞에서 누른다, 방향키를 누르면 멈춘다)
 임무: M 을 누르면 지금 있는 층부터 수색 · 진압 임무를 시작한다. 다시 누르면 잠깐 멈추고, 또 누르면 이어 간다.
@@ -61,6 +63,9 @@ class Simulation:
         self.route: RouteFollower | None = None
         self.mission = None                     # MissionRunner (임무를 시작하면 만든다)
         self.mission_paused = False
+        self.show_boxes = args.boxes            # Body 카메라 시점에 감지 상자를 그릴지
+        self._detector = None                   # 임무 밖에서 상자를 그릴 때 쓰는 카메라 감지기
+        self._seen, self._seen_at = [], -1.0
         self.animator = HazardAnimator(self.model, self.scene.scenario)
         self.spawns = spawn_points(self.scene.cfg)
         self.show_lidar = args.lidar
@@ -86,6 +91,7 @@ class Simulation:
             self.route = None
             if self.mission is not None:
                 print("로봇을 옮겨서 임무를 끝냅니다.", flush=True)
+                self.mission.close()
                 self.mission = None
             self.rebase()
             return True
@@ -102,7 +108,9 @@ class Simulation:
             self.route = None
             if self.mission is not None:        # 다시 시작: 꺼진 불을 되살린다
                 self.mission.fires.reset()
-            self.mission = MissionRunner(self.scene, controller=self.controller, animator=self.animator)
+                self.mission.close()
+            self.mission = MissionRunner(self.scene, controller=self.controller, animator=self.animator,
+                                         detector=self.args.detector)
             self.mission.start()
             self.mission_paused = False
             self.rebase()
@@ -120,6 +128,18 @@ class Simulation:
     @property
     def mission_active(self) -> bool:
         return self.mission is not None and not self.mission_paused and not self.mission.finished
+
+    def detections(self) -> list:
+        """지금 Body 카메라에 보이는 것들 (감지 상자용). 임무가 카메라 감지기로 돌고 있으면 그 결과를 그대로 쓴다."""
+        from hotdog.perception.camera import CameraDetector
+
+        if self.mission_active and isinstance(self.mission.detector, CameraDetector):
+            return self.mission.detector.last
+        if self._detector is None:
+            self._detector = CameraDetector(self.scene)
+        if time.time() - self._seen_at > 0.1:           # 초당 10번이면 충분하다
+            self._seen, self._seen_at = self._detector.observe(self.data), time.time()
+        return self._seen
 
     def key_spawn(self, char: str):
         """키 글자에 해당하는 시작 위치 이름 (없으면 None)."""
@@ -217,6 +237,8 @@ def run_filament(args):
             state["follow"] = not state["follow"]
         elif key == glfw.KEY_L:
             sim.show_lidar = not sim.show_lidar
+        elif key == glfw.KEY_B:
+            sim.show_boxes = not sim.show_boxes
         elif key in (glfw.KEY_UP, glfw.KEY_DOWN, glfw.KEY_LEFT, glfw.KEY_RIGHT):
             sim.route = None                    # 걷기 명령은 아래에서 누르고 있는 동안 읽는다
             sim.pause_mission(True)
@@ -256,7 +278,7 @@ def run_filament(args):
     glfw.set_scroll_callback(window, on_scroll)
 
     start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
-    help_text = "1-9,0 floor   PgUp/PgDn   E entrance   S stairs   C view   F follow   L lidar   Esc quit"
+    help_text = "1-9,0 floor   PgUp/PgDn   E entrance   S stairs   C view   F follow   L lidar   B boxes   Esc quit"
     if sim.walking:
         help_text = "arrows walk/turn   Shift+arrows side step   U/D stairs   M mission   " + help_text
     state_names = ["IDLE", "SEARCH", "SCAN", "APPROACH", "EXTINGUISH", "STAIRS", "RETURN", "DONE", "FAILED", "RECOVER"]
@@ -292,6 +314,10 @@ def run_filament(args):
             if shadows is not None:             # 그림자는 보는 곳 가까운 천장등에만
                 shadows.focus(cam.lookat if state["view"] == "free" else robot.base_pos(data))
             image = renderer.render(data, cameras[state["view"]])
+            if sim.show_boxes and state["view"] == "body":
+                from hotdog.perception.camera import annotate, fit
+
+                image = np.asarray(annotate(image, sim.detections(), *fit(w, h)))
             viewport = mujoco.MjrRect(0, 0, w, h)
             mujoco.mjr_drawPixels(np.ascontiguousarray(image[::-1]).ravel(), None, viewport, context)
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,
@@ -381,6 +407,9 @@ def main():
     ap.add_argument("--stand", action="store_true", help="보행 정책을 쓰지 않고 제자리에 서 있기만")
     ap.add_argument("--command", default="0,0,0", help="처음 속도 명령 '앞,옆,회전' (m/s, m/s, rad/s)")
     ap.add_argument("--mission", action="store_true", help="수색 · 진압 임무를 바로 시작 (뷰어 안에서는 M 키)")
+    ap.add_argument("--detector", default="camera", choices=["camera", "truth"],
+                    help="임무의 감지기. camera: Body 카메라 그림 (기본), truth: 정답 위치")
+    ap.add_argument("--boxes", action="store_true", help="Body 카메라 시점에 감지 상자를 그린다 (뷰어 안에서는 B 키)")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--duration", type=float, default=0.0, help="초. 0 이면 창을 닫을 때까지")

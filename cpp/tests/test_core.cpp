@@ -80,6 +80,8 @@ static void test_grid() {
   CHECK(m.sight(Ascii::at(2, 5.5), Ascii::at(20, 5.5)));        // 문을 지나서 보인다
   CHECK(!m.sight(Ascii::at(2, 2), Ascii::at(20, 2)));           // 벽에 가린다
   CHECK(m.sight(Ascii::at(13, 7), Ascii::at(21, 7)));           // 낮은 가구 너머는 보인다
+  CHECK(!m.open(Ascii::at(13, 7), Ascii::at(21, 7)));           // 하지만 사이가 트여 있지는 않다
+  CHECK(m.open(Ascii::at(2, 5.5), Ascii::at(20, 5.5)));
   CHECK(!m.line_clear(Ascii::at(13, 7), Ascii::at(21, 7), 0.3)); // 지나가지는 못한다
   const int id = m.add_keepout({5.75, 3.0}, 0.6);               // 문을 막는다
   CHECK(m.clearance({5.75, 3.0}) == 0.0);
@@ -119,6 +121,8 @@ static void test_planner() {
   CHECK(plan(m, start, Ascii::at(17.5, 7), p, path));
   CHECK(dist(path.back(), Ascii::at(17.5, 7)) < p.goal_snap + 0.1);
   CHECK(m.clearance(path.back()) >= p.radius);
+  // 그 빈 칸은 가구에 바짝 붙은 칸이 아니라 둘레가 트인 칸이다
+  CHECK(m.clearance(path.back()) >= 0.5 * (p.radius + p.comfort) - 0.11);
   // 방문 순서: 모두 들르고, 끝점 가까운 곳을 마지막에 간다
   const std::vector<Vec2> pts = {Ascii::at(20, 9), Ascii::at(3, 9), Ascii::at(20, 2), Ascii::at(8, 2)};
   std::vector<int> unreachable;

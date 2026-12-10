@@ -45,13 +45,20 @@ class Track:
 class MissionRunner:
     def __init__(self, scene: Scene, controller: WalkController | None = None,
                  animator: HazardAnimator | None = None, top_floor: int | None = None, return_home: bool = True,
-                 walk_speed: float | None = None, verbose: bool = True):
+                 walk_speed: float | None = None, verbose: bool = True, detector: str = "camera"):
+        """detector: "camera" 는 Body 카메라 그림으로 찾고, "truth" 는 그림 없이 정답 위치에서 가림만 따진다."""
         self.scene, self.verbose = scene, verbose
         m, d, cfg = scene.model, scene.data, scene.cfg
         self.ctl = controller or WalkController(scene.robot)
         self.animator = animator or HazardAnimator(m, scene.scenario)
         self.fires = FireField(scene.scenario, self.animator)
-        self.detector = TruthDetector(scene, self.fires)
+        if detector == "camera":
+            from ..perception.camera import CameraDetector      # Filament 를 쓰므로 필요할 때만 불러온다
+            self.detector = CameraDetector(scene)
+        elif detector == "truth":
+            self.detector = TruthDetector(scene, self.fires)
+        else:
+            raise ValueError(f"모르는 감지기: {detector}")
         self.spray = DirectSpray(scene, self.fires)
         self.base = m.body(scene.robot.base_body).id
 
@@ -132,6 +139,7 @@ class MissionRunner:
             self.next_detect += DETECT_DT
             if d.time > self.next_detect:
                 self.next_detect = d.time + DETECT_DT
+            self.animator.update(d.time)        # 줄어든 불꽃이 카메라 그림에 반영되게 한다
             dets = self.detector.detect(d)
         self.out = self.core.step(d.time, x, y, z, yaw, float(d.xmat[self.base][8]), dets)
         o = self.out
@@ -160,7 +168,32 @@ class MissionRunner:
         self.ctl.step(d, self.pan, self.tilt)
         mujoco.mj_step(m, d)
 
+    def close(self):
+        """감지기의 렌더러를 놓아 준다."""
+        if hasattr(self.detector, "close"):
+            self.detector.close()
+
     # --- 결과 ---------------------------------------------------------------
+    @staticmethod
+    def _match(truth, objs, radius: float) -> tuple[int, int, list[float]]:
+        """정답마다 같은 층에서 radius 안의 가장 가까운 물체 하나를 짝짓는다.
+
+        (짝이 생긴 정답 수, 짝 없이 남은 물체 수, 짝끼리의 거리들)을 돌려준다. 남은 물체는 같은 것을 두 번 센 것이거나
+        헛것이다.
+        """
+        pairs = sorted((math.hypot(t.x - o.x, t.y - o.y), i, j) for i, t in enumerate(truth)
+                       for j, o in enumerate(objs) if t.floor == o.floor)
+        used_t, used_o, errors = set(), set(), []
+        for dist, i, j in pairs:
+            if dist > radius:
+                break
+            if i in used_t or j in used_o:
+                continue
+            used_t.add(i)
+            used_o.add(j)
+            errors.append(dist)
+        return len(used_t), len(objs) - len(used_o), errors
+
     def summary(self) -> dict:
         """임무가 안다고 믿는 것과 시뮬레이션의 참값을 견준 결과."""
         sc = self.scene.scenario
@@ -168,8 +201,13 @@ class MissionRunner:
         objs = self.core.objects()
         fires = [o for o in objs if o.kind == core.FIRE]
         people = [o for o in objs if o.kind == core.PERSON]
+        smokes = [o for o in objs if o.kind == core.SMOKE]
         true_fires = [f for f in sc.fires if f.floor <= top]
         true_people = [p for p in sc.people if p.floor <= top]
+        true_smokes = [s for s in sc.smokes if s.floor <= top]
+        fires_found, fires_extra, fire_err = self._match(true_fires, fires, 1.5)
+        people_found, people_extra, person_err = self._match(true_people, people, 1.5)
+        smokes_found, smokes_extra, _ = self._match(true_smokes, smokes, 3.0)
         out_true = [f for f in true_fires if not self.fires.burning(f.name)]
         believed_out = [o for o in fires if o.status == core.EXTINGUISHED]
         # 꺼졌다고 믿는데 실제로는 타고 있는 불
@@ -181,10 +219,15 @@ class MissionRunner:
         count = lambda t: sum(1 for e in self.events if e.type == t)
         return {
             "state": core.STATES[self.state], "time": float(self.scene.data.time), "floor": self.floor,
-            "fires_total": len(true_fires), "fires_found": len(fires), "fires_out": len(out_true),
+            "fires_total": len(true_fires), "fires_found": fires_found, "fires_extra": fires_extra,
+            "fires_out": len(out_true),
             "fires_believed_out": len(believed_out), "fires_wrongly_believed_out": wrong,
             "fires_gave_up": sum(1 for o in fires if o.status == core.GAVE_UP),
-            "people_total": len(true_people), "people_found": len(people),
+            "people_total": len(true_people), "people_found": people_found, "people_extra": people_extra,
+            "smokes_total": len(true_smokes), "smokes_found": smokes_found, "smokes_extra": smokes_extra,
+            "fire_position_error": float(np.mean(fire_err)) if fire_err else 0.0,
+            "person_position_error": float(np.mean(person_err)) if person_err else 0.0,
+            "detector": type(self.detector).__name__, "detector_frames": int(getattr(self.detector, "frames", 0)),
             "viewpoints_skipped": count(core.EV_SKIP), "stuck": count(core.EV_STUCK),
             "floors_done": count(core.EV_FLOOR_DONE),
             "distance": float(sum(math.hypot(b[0] - a[0], b[1] - a[1])
