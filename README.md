@@ -79,12 +79,12 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 
 ```bash
 uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r requirements-rl.txt   # 약 6 GB
-.venv-rl/bin/python scripts/train_walk.py --run logs/walk/stairs --iterations 2000
-        # RTX 5060 노트북에서 약 45분. 중간에 멈추면 같은 명령을 다시 실행해 최근 체크포인트에서 이어 간다
+.venv-rl/bin/python scripts/train_walk.py --run logs/walk/stairs --iterations 3000
+        # RTX 5060 노트북에서 약 65분. 중간에 멈추면 같은 명령을 다시 실행해 최근 체크포인트에서 이어 간다
 .venv-rl/bin/tensorboard --logdir logs/walk                                  # 진행 상황
-.venv-rl/bin/python scripts/eval_walk.py logs/walk/stairs/model_2000.pt                  # 단 높이별 성공률 (학습 중에도 가능)
-.venv-rl/bin/python scripts/train_walk.py --check logs/walk/stairs/model_2000.pt        # 내보낸 정책이 학습 쪽과 같은 행동을 내는지
-.venv-rl/bin/python scripts/train_walk.py --export logs/walk/stairs/model_2000.pt       # policies/walk.npz 로 내보내기
+.venv-rl/bin/python scripts/eval_walk.py logs/walk/stairs/model_3000.pt                  # 단 높이별 성공률 (학습 중에도 가능)
+.venv-rl/bin/python scripts/train_walk.py --check logs/walk/stairs/model_3000.pt        # 내보낸 정책이 학습 쪽과 같은 행동을 내는지
+.venv-rl/bin/python scripts/train_walk.py --export logs/walk/stairs/model_3000.pt       # policies/walk.npz 로 내보내기
 ```
 
 - 시뮬레이터: [MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp) (GPU) 로 Go2 4096대를 한꺼번에 돌리고,
@@ -105,17 +105,19 @@ uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r
 - 정책 파일(`policies/walk.npz`)에는 가중치와 함께 학습 때의 기본 자세, 행동 크기, PD 이득, 제어 주기가 들어 있어
   건물 쪽 실행기(`hotdog/control/walk.py`)가 같은 값을 쓴다. 정책 출력이 깨지면 직전 목표 자세를 유지한다.
 
-결과 (지금 들어 있는 정책: `legged` 묶음, 2000번 갱신. 갱신 한 번에 약 1.3 초, 초당 약 7만 5천 스텝):
+결과 (지금 들어 있는 정책: `legged` 묶음, 3000번 갱신. 갱신 한 번에 약 1.3 초, 초당 약 7만 5천 스텝):
 
 | 시험 | 결과 |
 |---|---|
-| 건물 계단 1층 → 10층 (단 높이 15 cm, 층마다 8단 x 2 + 계단참) | 9개 층 모두 도착, 층마다 20~24초 |
-| 건물 계단 10층 → 1층 | 9개 층 모두 도착, 층마다 22~25초 |
+| 건물 계단 1층 → 10층 (단 높이 15 cm, 층마다 8단 x 2 + 계단참) | 9개 층 모두 도착, 층마다 18~23초 (모두 202초) |
+| 건물 계단 10층 → 1층 | 9개 층 모두 도착, 층마다 22~23초 (모두 203초) |
 | 건물 로비, 앞 0.8 m/s 4초 | 3.0 m 전진 |
-| 건물 로비, 뒤 0.5 m/s 3초 / 옆 0.4 m/s 3초 / 회전 1 rad/s 3초 | 1.0 m / 0.9 m / 149도 |
-| 학습 지형 오르는 계단 12 cm · 15 cm · 16 cm · 18 cm (128대씩, 0.6 m/s 명령, 12초 안에 끝까지) | 88% · 74% · 51% · 20% |
-| 학습 지형 내려가는 계단 12 cm · 15 cm · 16 cm · 18 cm | 100% · 98% · 95% · 89% |
-| 학습 쪽 정책과 내보낸 정책의 행동 차이 | 최대 7e-7 |
+| 건물 로비, 뒤 0.5 m/s 3초 / 옆 0.4 m/s 3초 / 회전 1 rad/s 3초 | 1.2 m / 0.9 m / 151도 |
+| 학습 지형 오르는 계단 12 cm · 15 cm · 16 cm · 18 cm (128대씩, 0.6 m/s 명령, 12초 안에 끝까지) | 91% · 80% · 75% · 63% |
+| 학습 지형 내려가는 계단 12 cm · 15 cm · 16 cm · 18 cm | 99% · 98% · 94% · 92% |
+| 학습 쪽 정책과 내보낸 정책의 행동 차이 | 최대 9e-7 |
+
+같은 설정의 갱신 횟수별 15 cm 오르기 성공률은 1000번 36%, 2000번 74%, 3000번 80% 였다.
 
 계단이 되기까지 바꾼 것 (처음 정책은 3750번을 갱신하고도 15 cm 오르기가 1% 였고 건물 계단 첫 단 앞에서 멈췄다):
 

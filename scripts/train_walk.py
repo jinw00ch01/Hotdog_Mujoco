@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Hotdog 보행 정책을 학습한다 (GPU, 학습용 가상환경 .venv-rl 에서 실행).
 
-    .venv-rl/bin/python scripts/train_walk.py --run logs/walk/stairs --iterations 2000     # 약 45분
-        # 그 폴더에 체크포인트가 있으면 가장 최근 것에서 이어서 2000번째 갱신까지 (중간에 멈췄을 때 같은 명령을 다시 실행)
+    .venv-rl/bin/python scripts/train_walk.py --run logs/walk/stairs --iterations 3000     # 약 65분
+        # 그 폴더에 체크포인트가 있으면 가장 최근 것에서 이어서 3000번째 갱신까지 (중간에 멈췄을 때 같은 명령을 다시 실행)
     .venv-rl/bin/python scripts/train_walk.py --resume logs/walk/<run>/model_1000.pt --iterations 1000   # 새 폴더에서 이어 학습
     .venv-rl/bin/python scripts/train_walk.py --export logs/walk/<run>/model_2000.pt   # 건물 장면용으로 내보내기
     .venv-rl/bin/python scripts/train_walk.py --check logs/walk/<run>/model_2000.pt    # 내보낸 정책이 학습 쪽과 같은 행동을 내는지
@@ -109,7 +109,7 @@ def check_export(checkpoint: Path, steps: int = 50) -> float:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--iterations", type=int, default=2000)
+    ap.add_argument("--iterations", type=int, default=3000)
     ap.add_argument("--num-envs", type=int, default=4096)
     ap.add_argument("--resume", type=Path)
     ap.add_argument("--run", type=Path, help="학습 폴더. 체크포인트가 있으면 가장 최근 것에서 --iterations 번째까지 이어 간다")
