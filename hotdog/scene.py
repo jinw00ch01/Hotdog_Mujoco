@@ -33,13 +33,19 @@ def spawn_points(cfg: BuildingConfig) -> dict[str, Spawn]:
     ex = sum(cfg.entrance) / 2
     stair_y = sum(cfg.lane_a) / 2
     stair_x = cfg.stair_x0 - 0.9
-    return {
+    out = {
         "entrance": Spawn(ex, -1.5, 1, math.pi / 2),       # 건물 밖 출입구 앞
         "lobby": Spawn(ex, 2.0, 1, math.pi / 2),
-        "stairs": Spawn(stair_x, stair_y, 1, 0.0),          # 1층 계단 앞
-        "2f": Spawn(stair_x, stair_y, 2, math.pi),
-        "3f": Spawn(stair_x, sum(cfg.lane_b) / 2, 3, math.pi),
+        "stairs": Spawn(stair_x, stair_y, 1, 0.0),          # 1층 계단 앞 (올라가는 쪽을 봄)
     }
+    for floor in range(2, cfg.floors + 1):                  # 2f, 3f, ...: 계단을 막 올라온 자리 (계단을 등짐)
+        out[f"{floor}f"] = Spawn(stair_x, sum(cfg.lane_b) / 2, floor, math.pi)
+    return out
+
+
+def floor_spawn(cfg: BuildingConfig, floor: int) -> str:
+    """그 층의 대표 시작 위치 이름 (1층은 로비)."""
+    return "lobby" if floor <= 1 else f"{min(floor, cfg.floors)}f"
 
 
 @dataclass
@@ -114,6 +120,19 @@ def set_markers(model: mujoco.MjModel, points) -> None:
     k = min(n, len(points))
     if k:
         pos[:k] = np.asarray(points)[:k]
+
+
+def sync_world_geoms(model: mujoco.MjModel, data: mujoco.MjData) -> None:
+    """움직이지 않는 물체에 붙은 도형의 세계 좌표를 model.geom_pos 로부터 다시 계산한다.
+
+    불꽃 일렁임과 라이다 점 표시는 실행 중에 model.geom_pos 를 바꾼다. 그런데 잠자기 옵션(sleep)을 켜면
+    MuJoCo 가 움직이지 않는 물체의 도형 위치를 다시 계산하지 않아 바꾼 것이 화면에 나오지 않는다.
+    그래서 그리기 전에 고정 물체(world 와 거기에 용접된 body)의 도형만 직접 계산해 넣는다.
+    """
+    ids = np.flatnonzero(model.body_weldid[model.geom_bodyid] == 0)
+    body = model.geom_bodyid[ids]
+    rot = data.xmat[body].reshape(-1, 3, 3)
+    data.geom_xpos[ids] = data.xpos[body] + np.einsum("nij,nj->ni", rot, model.geom_pos[ids])
 
 
 SHELL_GEOMS = ("wall_west", "wall_east", "wall_north", "stairwell_wall", "lining_west", "lining_east",

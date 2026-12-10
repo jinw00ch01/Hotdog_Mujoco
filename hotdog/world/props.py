@@ -356,10 +356,14 @@ def props_xml(cfg: BuildingConfig, props: list[Prop]) -> str:
         name = f"{p.kind}_{counts[p.kind]}"
         z = cfg.floor_z(p.floor) + p.dz
         qw, qz = math.cos(p.yaw / 2), math.sin(p.yaw / 2)
-        joint = f'<freejoint name="{name}"/>' if p.kind in DYNAMIC else ""
         geoms = "\n      ".join(BUILDERS[p.kind](p))
-        out.append(f'<body name="{name}" pos="{p.x:.3f} {p.y:.3f} {z:.3f}" quat="{qw:.5f} 0 0 {qz:.5f}">'
-                   f'{joint}\n      {geoms}\n    </body>')
+        pose = f'name="{name}" pos="{p.x:.3f} {p.y:.3f} {z:.3f}" quat="{qw:.5f} 0 0 {qz:.5f}"'
+        if p.kind in DYNAMIC:
+            out.append(f'<body {pose}><freejoint name="{name}"/>\n      {geoms}\n    </body>')
+        else:
+            # 움직이지 않는 소품은 따로 body 를 만들지 않고 world 에 바로 붙인다(frame 은 좌표 변환일 뿐이다).
+            # 고정 body 가 수백 개면 충돌 검사의 넓은 단계가 그만큼 느려진다.
+            out.append(f'<frame {pose}>\n      {geoms}\n    </frame>')
     return "\n    ".join(out)
 
 

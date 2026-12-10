@@ -27,7 +27,7 @@ from .textures import TEXTURE_DIR
 
 @dataclass
 class BuildingConfig:
-    floors: int = 3
+    floors: int = 10
     size_x: float = 24.0
     size_y: float = 14.0
     floor_height: float = 2.7      # 층고 (바닥 윗면 ~ 윗층 바닥 윗면)
@@ -319,7 +319,9 @@ def building_xml(cfg: BuildingConfig | None = None, extra_worldbody: str = "",
     top = cfg.floors * cfg.floor_height
     return f"""<mujoco model="hotdog_building">
   <compiler angle="radian" autolimits="true" texturedir="{TEXTURE_DIR}"/>
-  <option timestep="0.002" cone="elliptic" impratio="100"/>
+  <option timestep="0.002" cone="elliptic" impratio="100">
+    <flag sleep="enable"/>
+  </option>
   <visual>
     <global offwidth="1280" offheight="720" azimuth="-60" elevation="-25"/>
     <headlight diffuse="0.35 0.35 0.35" ambient="0.3 0.3 0.3" specular="0 0 0"/>
@@ -334,7 +336,7 @@ def building_xml(cfg: BuildingConfig | None = None, extra_worldbody: str = "",
   <worldbody>
     <geom name="ground" type="plane" pos="{cx} {cy} 0" size="70 70 0.1" material="ground" friction="1.0"/>
     {building_lights(cfg)}
-    {look_at_camera("overview", (cfg.size_x * 1.05, -17.5, top + 7), (cx + 0.5, cy - 4, top * 0.3), fovy=55)}
+    {look_at_camera("overview", (cfg.size_x + 9, -(15 + top / 3), top + 12), (cx + 1.0, cy - 3, top * 0.4), fovy=55)}
     {building_geoms(cfg)}
     {extra_worldbody}
   </worldbody>
