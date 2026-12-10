@@ -1,6 +1,6 @@
 """C++ 핵심 라이브러리(cpp/, libhotdog_core.so)를 ctypes 로 부른다.
 
-임무 상태기계, 경로 탐색, 경로 따라가기는 C++ 로 되어 있다 (cpp/include/hotdog/). 여기는 그 C 인터페이스
+임무 상태기계, 경로 탐색, 경로 따라가기, 물 구슬은 C++ 로 되어 있다 (cpp/include/hotdog/). 여기는 그 C 인터페이스
 (cpp/include/hotdog/c_api.h)를 그대로 옮긴 얇은 층이다. 라이브러리가 없거나 소스보다 오래됐으면 cmake 로 빌드한다.
 """
 
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CPP_DIR = ROOT / "cpp"
 BUILD_DIR = ROOT / "build" / "cpp"
 LIB_PATH = BUILD_DIR / "libhotdog_core.so"
-ABI_VERSION = 2
+ABI_VERSION = 3
 
 STATES = ["대기", "수색", "둘러보기", "접근", "소화", "계단", "복귀", "완료", "실패", "빠져나오기"]
 IDLE, SEARCH, SCAN, APPROACH, EXTINGUISH, STAIRS, RETURN, DONE, FAILED, RECOVER = range(10)
@@ -37,8 +37,8 @@ class Config(C.Structure):
                 ("robot_radius", C.c_double), ("standoff", C.c_double), ("fire_margin", C.c_double),
                 ("person_margin", C.c_double), ("scan_angle", C.c_double), ("acquire_time", C.c_double),
                 ("fire_gone_time", C.c_double), ("extinguish_timeout", C.c_double), ("stairs_timeout", C.c_double),
-                ("stuck_time", C.c_double), ("nozzle_height", C.c_double), ("water_speed", C.c_double),
-                ("fall_up_z", C.c_double)]
+                ("stuck_time", C.c_double), ("nozzle_height", C.c_double), ("cannon_forward", C.c_double),
+                ("barrel_length", C.c_double), ("water_speed", C.c_double), ("fall_up_z", C.c_double)]
 
 
 class CDetection(C.Structure):
@@ -71,6 +71,18 @@ class CEvent(C.Structure):
 
 class CViewpoint(C.Structure):
     _fields_ = [("x", C.c_double), ("y", C.c_double), ("scan", C.c_int32), ("state", C.c_int32)]
+
+
+class WaterConfig(C.Structure):
+    _fields_ = [("speed", C.c_double), ("rate", C.c_double), ("spread", C.c_double), ("speed_jitter", C.c_double),
+                ("gravity", C.c_double), ("lifetime", C.c_double), ("damage", C.c_double),
+                ("splash_life", C.c_double), ("steam_life", C.c_double), ("steam_rise", C.c_double),
+                ("splash", C.c_int32), ("steam_every", C.c_int32), ("max_particles", C.c_int32), ("seed", C.c_uint32)]
+
+
+class WaterStats(C.Structure):
+    _fields_ = [("fired", C.c_int64), ("hit_fire", C.c_int64), ("hit_world", C.c_int64), ("expired", C.c_int64),
+                ("spray_time", C.c_double), ("on_target_time", C.c_double)]
 
 
 @dataclass
@@ -125,7 +137,8 @@ def lib() -> C.CDLL:
     if L.hd_abi_version() != ABI_VERSION:
         raise RuntimeError("libhotdog_core.so 와 hotdog/mission/core.py 의 인터페이스 판이 다릅니다.")
     L.hd_sizeof.restype = C.c_int
-    for which, struct in enumerate((Config, CDetection, CInput, Output, CObject, CEvent, CViewpoint)):
+    for which, struct in enumerate((Config, CDetection, CInput, Output, CObject, CEvent, CViewpoint, WaterConfig,
+                                    WaterStats)):
         if L.hd_sizeof(which) != C.sizeof(struct):
             raise RuntimeError(f"{struct.__name__} 구조체 크기가 C++ 쪽과 다릅니다.")
     u8 = C.POINTER(C.c_uint8)
@@ -157,6 +170,25 @@ def lib() -> C.CDLL:
                           C.c_double, C.c_double, C.c_double, dbl, C.c_int]
     L.hd_aim_tilt.restype = C.c_double
     L.hd_aim_tilt.argtypes = [C.c_double, C.c_double, C.c_double]
+    i32 = C.POINTER(C.c_int32)
+    L.hd_water_default_config.argtypes = [C.POINTER(WaterConfig)]
+    L.hd_water_create.restype = C.c_void_p
+    L.hd_water_create.argtypes = [C.POINTER(WaterConfig)]
+    L.hd_water_destroy.argtypes = [C.c_void_p]
+    L.hd_water_add_fire.restype = C.c_int
+    L.hd_water_add_fire.argtypes = [C.c_void_p] + [C.c_double] * 6
+    L.hd_water_fire_hp.restype = C.c_double
+    L.hd_water_fire_hp.argtypes = [C.c_void_p, C.c_int]
+    L.hd_water_set_fire_hp.argtypes = [C.c_void_p, C.c_int, C.c_double]
+    L.hd_water_begin.restype = C.c_int
+    L.hd_water_begin.argtypes = [C.c_void_p, C.c_double, C.c_int, dbl, dbl, dbl, dbl, C.c_int]
+    L.hd_water_end.argtypes = [C.c_void_p, dbl, dbl, C.c_int]
+    L.hd_water_hit_fires.restype = C.c_int
+    L.hd_water_hit_fires.argtypes = [C.c_void_p, i32, C.c_int]
+    L.hd_water_particles.restype = C.c_int
+    L.hd_water_particles.argtypes = [C.c_void_p, dbl, i32, C.c_int]
+    L.hd_water_get_stats.argtypes = [C.c_void_p, C.POINTER(WaterStats)]
+    L.hd_water_clear.argtypes = [C.c_void_p]
     _lib = L
     return L
 
@@ -262,3 +294,85 @@ class MissionCore:
         out = np.zeros((ny, nx), dtype=np.float32)
         n = self.L.hd_mission_clearance(self.h, floor, out.ctypes.data_as(C.POINTER(C.c_float)), out.size)
         return out if n else None
+
+
+DROP, SPLASH, STEAM = 0, 1, 2        # 물 알갱이의 종류
+
+
+def default_water_config() -> WaterConfig:
+    cfg = WaterConfig()
+    lib().hd_water_default_config(C.byref(cfg))
+    return cfg
+
+
+def _dbl(a: np.ndarray):
+    return a.ctypes.data_as(C.POINTER(C.c_double))
+
+
+class WaterCore:
+    """C++ WaterJet 하나: 물 구슬의 물리와 불 맞음 판정.
+
+    한 걸음은 begin() → (선분마다 세계와의 충돌 검사) → end() 순서다.
+    """
+
+    def __init__(self, config: WaterConfig | None = None):
+        self.L = lib()
+        self.config = config or default_water_config()
+        self.h = self.L.hd_water_create(C.byref(self.config))
+        n = int(self.config.max_particles)
+        self._seg = np.zeros((n, 6))
+        self._xyz = np.zeros((n, 3))
+        self._kind = np.zeros(n, dtype=np.int32)
+        self._ids = np.zeros(64, dtype=np.int32)
+
+    def close(self):
+        if self.h:
+            self.L.hd_water_destroy(self.h)
+            self.h = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def add_fire(self, x: float, y: float, z: float, radius: float, height: float, hp: float) -> int:
+        return self.L.hd_water_add_fire(self.h, x, y, z, radius, height, hp)
+
+    def fire_hp(self, fire: int) -> float:
+        return self.L.hd_water_fire_hp(self.h, fire)
+
+    def set_fire_hp(self, fire: int, hp: float):
+        self.L.hd_water_set_fire_hp(self.h, fire, hp)
+
+    def begin(self, dt: float, spraying: bool, nozzle, direction, velocity) -> np.ndarray:
+        """구슬을 dt 만큼 옮기고, 구슬마다 이번에 지나간 선분 (n, 6: 시작 xyz, 끝 xyz)을 돌려준다."""
+        nz = np.ascontiguousarray(nozzle, dtype=np.float64)
+        dr = np.ascontiguousarray(direction, dtype=np.float64)
+        vel = np.ascontiguousarray(velocity, dtype=np.float64)
+        n = self.L.hd_water_begin(self.h, dt, int(spraying), _dbl(nz), _dbl(dr), _dbl(vel), _dbl(self._seg),
+                                  len(self._seg))
+        return self._seg[:min(n, len(self._seg))]
+
+    def end(self, fraction: np.ndarray, normal: np.ndarray) -> list[int]:
+        """선분마다 세계에 닿은 곳(0~1, 안 닿았으면 음수)과 그 면의 법선을 알려 준다. 이번에 물을 맞은 불 번호들을 돌려준다."""
+        fraction = np.ascontiguousarray(fraction, dtype=np.float64)
+        normal = np.ascontiguousarray(normal, dtype=np.float64)
+        self.L.hd_water_end(self.h, _dbl(fraction), _dbl(normal), len(fraction))
+        n = self.L.hd_water_hit_fires(self.h, self._ids.ctypes.data_as(C.POINTER(C.c_int32)), len(self._ids))
+        return self._ids[:min(n, len(self._ids))].tolist()
+
+    def particles(self) -> tuple[np.ndarray, np.ndarray]:
+        """살아 있는 알갱이의 위치 (n, 3)와 종류 (n,: DROP, SPLASH, STEAM)."""
+        n = self.L.hd_water_particles(self.h, _dbl(self._xyz), self._kind.ctypes.data_as(C.POINTER(C.c_int32)),
+                                      len(self._xyz))
+        n = min(n, len(self._xyz))
+        return self._xyz[:n], self._kind[:n]
+
+    def stats(self) -> WaterStats:
+        out = WaterStats()
+        self.L.hd_water_get_stats(self.h, C.byref(out))
+        return out
+
+    def clear(self):
+        self.L.hd_water_clear(self.h)

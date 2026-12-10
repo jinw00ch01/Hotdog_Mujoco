@@ -1,7 +1,8 @@
 """임무 실행기: 시뮬레이션(MuJoCo, 파이썬)과 임무 상태기계(C++)를 잇는다.
 
 매 제어 틱(50 Hz)마다 로봇의 자세와 인식 결과를 C++ Mission 에 넣고, 나온 속도 명령을 보행 정책에,
-물대포 명령을 포신 관절에 준다. 창 없는 실행(scripts/mission.py)과 뷰어(scripts/view.py)가 같이 쓴다.
+물대포 명령을 포신 관절에 준다. 물을 쏘라고 하면 물 구슬 시뮬레이션(water.py)이 노즐에서 구슬을 낸다.
+창 없는 실행(scripts/mission.py)과 뷰어(scripts/view.py)가 같이 쓴다.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ from ..scene import Scene, spawn_points
 from ..world.firefield import FireField
 from ..world.hazards import HazardAnimator
 from . import core
-from .spray import DirectSpray
 from .viewpoints import floor_viewpoints
+from .water import WATER_SPEED, WaterJet
 
 TICK = 0.02              # 임무 상태기계와 보행 정책의 주기 (s)
 DETECT_DT = 0.2          # 인식 주기 (s)
@@ -45,13 +46,17 @@ class Track:
 class MissionRunner:
     def __init__(self, scene: Scene, controller: WalkController | None = None,
                  animator: HazardAnimator | None = None, top_floor: int | None = None, return_home: bool = True,
-                 walk_speed: float | None = None, verbose: bool = True, detector: str = "camera"):
-        """detector: "camera" 는 Body 카메라 그림으로 찾고, "truth" 는 그림 없이 정답 위치에서 가림만 따진다."""
+                 walk_speed: float | None = None, verbose: bool = True, detector: str = "camera",
+                 fires: FireField | None = None, water: WaterJet | None = None):
+        """detector: "camera" 는 Body 카메라 그림으로 찾고, "truth" 는 그림 없이 정답 위치에서 가림만 따진다.
+
+        fires, water: 불의 상태와 물대포를 밖에서 만들어 넘길 수 있다 (뷰어가 임무 밖에서도 물을 쏘므로 같이 쓴다).
+        """
         self.scene, self.verbose = scene, verbose
         m, d, cfg = scene.model, scene.data, scene.cfg
         self.ctl = controller or WalkController(scene.robot)
         self.animator = animator or HazardAnimator(m, scene.scenario)
-        self.fires = FireField(scene.scenario, self.animator)
+        self.fires = fires or FireField(scene.scenario, self.animator)
         if detector == "camera":
             from ..perception.camera import CameraDetector      # Filament 를 쓰므로 필요할 때만 불러온다
             self.detector = CameraDetector(scene)
@@ -59,13 +64,14 @@ class MissionRunner:
             self.detector = TruthDetector(scene, self.fires)
         else:
             raise ValueError(f"모르는 감지기: {detector}")
-        self.spray = DirectSpray(scene, self.fires)
+        self.water = water or WaterJet(scene, self.fires, WATER_SPEED)
         self.base = m.body(scene.robot.base_body).id
 
         config = core.default_config()
         config.floors = cfg.floors
         config.top_floor = min(top_floor or cfg.floors, cfg.floors)
         config.return_home = int(return_home)
+        config.water_speed = WATER_SPEED
         if walk_speed:
             config.walk_speed = walk_speed
         self.core = core.MissionCore(config)
@@ -85,6 +91,8 @@ class MissionRunner:
         self.started = False
         self.next_tick = self.next_detect = self.next_track = 0.0
         self.pan = self.tilt = 0.0
+        self.douse_log: list[tuple[float, int, int]] = []    # 끈 불마다 (걸린 시간, 그동안 쏜 구슬, 맞은 구슬)
+        self._douse0 = None                                  # 소화를 시작한 때의 (시각, 쏜 구슬, 맞은 구슬)
 
     # --- 상태 ---------------------------------------------------------------
     @property
@@ -124,6 +132,9 @@ class MissionRunner:
     def _drain_events(self):
         for e in self.core.events():
             self.events.append(e)
+            if e.type == core.EV_EXT_START:
+                st = self.water.stats
+                self._douse0 = (e.time, st.fired, st.hit_fire)
             if self.verbose:
                 where = f"({e.x:5.1f}, {e.y:5.1f})"
                 extra = f" #{e.id}" if e.type in (core.EV_FIRE, core.EV_SMOKE, core.EV_PERSON, core.EV_EXT_START,
@@ -144,16 +155,32 @@ class MissionRunner:
         self.out = self.core.step(d.time, x, y, z, yaw, float(d.xmat[self.base][8]), dets)
         o = self.out
         self.ctl.command[:] = (o.vx, o.vy, o.wz)
-        self.pan, self.tilt = o.pan, o.tilt
-        if o.spray:
-            self.spray.apply(d, TICK)
+        self.pan, self.tilt = self._level_aim(o.pan, o.tilt, yaw)
         self._drain_events()
+        if self.water.step(d, TICK, bool(o.spray)) and self._douse0 is not None:
+            t0, fired0, hit0 = self._douse0
+            st = self.water.stats
+            self.douse_log.append((d.time - t0, st.fired - fired0, st.hit_fire - hit0))
         if d.time >= self.next_track - 1e-9:
             self.next_track += TRACK_DT
             self.track.t.append(d.time)
             self.track.xy.append((x, y))
             self.track.floor.append(self.true_floor())
             self.track.state.append(self.state)
+
+    def _level_aim(self, pan: float, tilt: float, yaw: float) -> tuple[float, float]:
+        """임무가 준 포신 각도(몸이 수평이라고 보고 계산한 것)를 지금 몸의 기울기에 맞춰 고친다.
+
+        걷거나 제자리에서 돌 때 몸이 앞뒤 · 좌우로 몇 도씩 흔들리는데, 그대로 두면 2 m 앞에서 물줄기가 10 cm 넘게
+        흔들린다. 자세(IMU)를 아니까 세계에서 향해야 할 방향을 몸 기준으로 옮겨 관절 각도를 다시 구한다.
+        """
+        if pan == 0.0 and tilt == 0.0:
+            return 0.0, 0.0
+        a = yaw + pan
+        world = np.array([math.cos(tilt) * math.cos(a), math.cos(tilt) * math.sin(a), -math.sin(tilt)])
+        body = self.scene.data.xmat[self.base].reshape(3, 3).T @ world
+        return (float(np.clip(math.atan2(body[1], body[0]), -2.6, 2.6)),
+                float(np.clip(-math.atan2(body[2], math.hypot(body[0], body[1])), -1.0, 0.5)))
 
     def step(self):
         """물리 스텝 하나 (필요하면 그 전에 제어 틱)."""
@@ -169,9 +196,10 @@ class MissionRunner:
         mujoco.mj_step(m, d)
 
     def close(self):
-        """감지기의 렌더러를 놓아 준다."""
+        """감지기의 렌더러를 놓아 주고, 날고 있던 물을 치운다."""
         if hasattr(self.detector, "close"):
             self.detector.close()
+        self.water.clear()
 
     # --- 결과 ---------------------------------------------------------------
     @staticmethod
@@ -217,6 +245,7 @@ class MissionRunner:
             if near is not None and self.fires.burning(near.name):
                 wrong += 1
         count = lambda t: sum(1 for e in self.events if e.type == t)
+        water = self.water.stats
         return {
             "state": core.STATES[self.state], "time": float(self.scene.data.time), "floor": self.floor,
             "fires_total": len(true_fires), "fires_found": fires_found, "fires_extra": fires_extra,
@@ -232,5 +261,12 @@ class MissionRunner:
             "floors_done": count(core.EV_FLOOR_DONE),
             "distance": float(sum(math.hypot(b[0] - a[0], b[1] - a[1])
                                   for a, b in zip(self.track.xy, self.track.xy[1:]))),
-            "spray_time": self.spray.sprayed, "spray_on_target": self.spray.on_target,
+            "spray_time": float(water.spray_time), "spray_on_target": float(water.on_target_time),
+            "drops_fired": int(water.fired), "drops_on_fire": int(water.hit_fire),
+            "drops_on_world": int(water.hit_world),
+            # 소화를 시작해서 불이 꺼질 때까지: 걸린 시간과, 그동안 쏜 구슬 가운데 불에 맞은 비율
+            "douse_time_median": float(np.median([t for t, _, _ in self.douse_log])) if self.douse_log else 0.0,
+            "douse_time_max": max((t for t, _, _ in self.douse_log), default=0.0),
+            "douse_hit_ratio": (sum(h for _, _, h in self.douse_log) / max(sum(f for _, f, _ in self.douse_log), 1)),
+            "douse_hit_ratio_min": min((h / max(f, 1) for _, f, h in self.douse_log), default=0.0),
         }

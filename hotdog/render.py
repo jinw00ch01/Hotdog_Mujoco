@@ -68,11 +68,21 @@ class SegmentationRenderer:
         self._camera = mujoco.MjvCamera()
         self._camera.type = int(mujoco.mjtCamera.mjCAMERA_FIXED)
 
-    def render(self, data: mujoco.MjData, camera: str | int) -> np.ndarray:
-        """모델 카메라에서 본 (H, W) int32 geom 번호. geom 이 아닌 것이 찍혔거나 아무것도 없으면 -1."""
+    def render(self, data: mujoco.MjData, camera: str | int, hide: np.ndarray | None = None) -> np.ndarray:
+        """모델 카메라에서 본 (H, W) int32 geom 번호. geom 이 아닌 것이 찍혔거나 아무것도 없으면 -1.
+
+        hide: 이 그림에서 뺄 geom 번호들 (세계에 고정된 것만). 세그멘테이션은 반투명한 것도 불투명하게 그리므로,
+        물 구슬처럼 실제 카메라라면 뒤가 비쳐 보일 것은 빼고 그린다.
+        """
         self._camera.fixedcamid = self.model.camera(camera).id
         sync_world_geoms(self.model, data)
-        self._scene.update(data)
+        if hide is not None and len(hide):
+            kept = data.geom_xpos[hide].copy()
+            data.geom_xpos[hide, 2] = -1000.0
+            self._scene.update(data)
+            data.geom_xpos[hide] = kept
+        else:
+            self._scene.update(data)
         view = renderer.View(scene="main", target="out",
                              camera=mujoco.mjv_camera2GLCamera(self.model, data, self._camera),
                              draw_mode=mjrf.DrawMode.DRAW_MODE_SEGMENTATION_BY_ID,

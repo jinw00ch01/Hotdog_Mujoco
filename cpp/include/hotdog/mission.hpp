@@ -59,8 +59,10 @@ struct MissionConfig {
   double extinguish_timeout = 45.0;
   double stairs_timeout = 60.0;    // 한 층 오르내리는 데 주는 시간 (s)
   double stuck_time = 4.0;         // 움직이라는 명령에도 이 시간 동안 제자리면 묶인 것으로 본다 (s)
-  double nozzle_height = 0.13;     // 몸통 중심에서 노즐까지의 높이 (m)
-  double water_speed = 0.0;        // 물줄기 속도 (m/s). 0 이면 곧게 겨눈다. 0 보다 크면 포물선으로 겨눈다
+  double nozzle_height = 0.13;     // 몸통 중심에서 포신 축까지의 높이 (m)
+  double cannon_forward = 0.12;    // 몸통 중심에서 포탑 축까지 앞으로 (m)
+  double barrel_length = 0.17;     // 포탑 축에서 노즐 끝까지 (m)
+  double water_speed = 7.0;        // 물이 노즐을 떠나는 속도 (m/s). 포물선으로 겨눈다. 0 이면 곧게 겨눈다
   double fall_up_z = 0.3;          // 몸통 위쪽 축의 z 성분이 이보다 작으면 넘어진 것
 };
 

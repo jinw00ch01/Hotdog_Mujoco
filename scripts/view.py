@@ -19,6 +19,7 @@
     B Body 카메라 시점에서 감지 상자 켜고 끄기
 걷기 (policies/walk.npz 가 있을 때): 방향키 ↑↓ 앞뒤, ←→ 제자리 회전, Shift+←→ 옆걸음, 누르는 동안만 움직인다.
     U 계단으로 한 층 올라가기 · D 한 층 내려가기 (계단 앞에서 누른다, 방향키를 누르면 멈춘다)
+물대포: Space 를 누르고 있는 동안 정면으로 물을 쏜다 (2.5 m 앞 바닥쯤에 떨어진다). 불에 맞으면 불이 줄다가 꺼진다.
 임무: M 을 누르면 지금 있는 층부터 수색 · 진압 임무를 시작한다. 다시 누르면 잠깐 멈추고, 또 누르면 이어 간다.
     방향키를 누르면 임무가 멈추고 직접 조종한다. 로봇을 다른 곳으로 옮기면(숫자 키 등) 임무는 끝난다.
     기본 뷰어(--classic)에서는 방향키를 누를 때마다 속도가 조금씩 바뀌고 End 키로 멈춘다.
@@ -38,7 +39,10 @@ import numpy as np
 from hotdog.control.route import RouteFollower, stair_route
 from hotdog.control.stand import StandController
 from hotdog.control.walk import DEFAULT_POLICY, WalkController
+from hotdog.mission import core
+from hotdog.mission.water import DROPS, WATER_SPEED, WaterJet
 from hotdog.scene import floor_spawn, make_scene, set_cutaway, set_markers, spawn_points, sync_world_geoms
+from hotdog.world.firefield import FireField
 from hotdog.world.hazards import HazardAnimator
 
 
@@ -48,7 +52,8 @@ class Simulation:
     def __init__(self, args, classic: bool):
         self.args, self.classic = args, classic
         self.scene = make_scene(hazards=not args.no_hazards, spawn=args.spawn, classic=classic,
-                                lamp_shadows=not args.fast, lidar_markers=0 if classic else 360)
+                                lamp_shadows=not args.fast, lidar_markers=0 if classic else 360,
+                                water_drops=DROPS)
         self.model, self.data = self.scene.model, self.scene.data
         if args.cutaway:
             set_cutaway(self.model)
@@ -67,6 +72,11 @@ class Simulation:
         self._detector = None                   # 임무 밖에서 상자를 그릴 때 쓰는 카메라 감지기
         self._seen, self._seen_at = [], -1.0
         self.animator = HazardAnimator(self.model, self.scene.scenario)
+        self.fires = FireField(self.scene.scenario, self.animator)      # 불의 HP. 임무와 직접 쏘기가 같이 쓴다
+        self.water = WaterJet(self.scene, self.fires)
+        self.spraying = False                   # Space 를 누르고 있는가 (임무 밖에서 직접 쏘기)
+        self.spray_tilt = core.lib().hd_aim_tilt(2.3, -0.3, WATER_SPEED)
+        self.next_water = 0.0
         self.spawns = spawn_points(self.scene.cfg)
         self.show_lidar = args.lidar
         self.points = None
@@ -89,6 +99,7 @@ class Simulation:
                 self.controller.reset()
                 self.controller.command[:] = 0.0
             self.route = None
+            self.water.clear()
             if self.mission is not None:
                 print("로봇을 옮겨서 임무를 끝냅니다.", flush=True)
                 self.mission.close()
@@ -107,10 +118,11 @@ class Simulation:
 
             self.route = None
             if self.mission is not None:        # 다시 시작: 꺼진 불을 되살린다
-                self.mission.fires.reset()
                 self.mission.close()
+                self.fires.reset()
+                self.water.reset()
             self.mission = MissionRunner(self.scene, controller=self.controller, animator=self.animator,
-                                         detector=self.args.detector)
+                                         detector=self.args.detector, fires=self.fires, water=self.water)
             self.mission.start()
             self.mission_paused = False
             self.rebase()
@@ -122,6 +134,7 @@ class Simulation:
             return
         self.mission_paused = paused
         self.mission.set_paused(paused)
+        self.water.clear()
         self.controller.command[:] = 0.0
         print("임무를 잠깐 멈춥니다 (M 으로 이어 가기)." if paused else "임무를 이어 갑니다.", flush=True)
 
@@ -175,11 +188,15 @@ class Simulation:
                 self.route = None
                 print(f"도착: {self.floor}층", flush=True)
         while d.time - self.sim0 < time.time() - self.wall0 and steps < 50:
-            if self.mission is not None and not self.mission_paused:
+            if self.mission is not None and not self.mission_paused and not self.mission.finished:
                 self.mission.step()             # 임무 상태기계가 속도 명령과 물대포를 정한다
             else:
-                self.controller.step(d)
+                self.controller.step(d, 0.0, self.spray_tilt if self.spraying else 0.0)
                 mujoco.mj_step(m, d)
+                if d.time >= self.next_water:   # 직접 쏘는 물 (50 Hz)
+                    self.next_water = max(self.next_water + 0.02, d.time)
+                    for name in self.water.step(d, 0.02, self.spraying):
+                        print(f"불이 꺼졌습니다: {name}", flush=True)
             steps += 1
         if steps == 50:                         # 너무 밀렸으면 따라잡으려 하지 않는다
             self.rebase()
@@ -280,7 +297,7 @@ def run_filament(args):
     start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
     help_text = "1-9,0 floor   PgUp/PgDn   E entrance   S stairs   C view   F follow   L lidar   B boxes   Esc quit"
     if sim.walking:
-        help_text = "arrows walk/turn   Shift+arrows side step   U/D stairs   M mission   " + help_text
+        help_text = "arrows walk/turn   Shift+arrows side step   Space water   U/D stairs   M mission   " + help_text
     state_names = ["IDLE", "SEARCH", "SCAN", "APPROACH", "EXTINGUISH", "STAIRS", "RETURN", "DONE", "FAILED", "RECOVER"]
     if args.mission:
         sim.toggle_mission()
@@ -303,6 +320,7 @@ def run_filament(args):
             elif side:
                 want[2] = 1.0 * side
             cmd += np.clip(want - cmd, -2.0 * dt, 2.0 * dt)
+        sim.spraying = not sim.mission_active and glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS
         sim.advance()
         set_markers(model, sim.points if sim.points is not None else [])
         if state["follow"]:

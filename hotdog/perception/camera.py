@@ -23,7 +23,7 @@ import numpy as np
 
 from ..mission.core import FIRE, PERSON, SMOKE, Detection
 from ..render import FilamentRenderer, SegmentationRenderer
-from ..scene import Scene
+from ..scene import Scene, WaterPool
 
 WIDTH, HEIGHT = 640, 360
 MIN_PIXELS = {FIRE: 40, SMOKE: 1000, PERSON: 80}       # 이보다 적게 찍히면 못 본 것으로 친다
@@ -56,6 +56,7 @@ class CameraDetector:
         self.scene, self.width, self.height = scene, width, height
         m = scene.model
         self.renderer = SegmentationRenderer(m, width, height)
+        self._water = WaterPool(m).geoms            # 물 구슬과 김은 뒤가 비쳐 보이는 것이라 세그멘테이션에서 뺀다
         self._color: FilamentRenderer | None = None             # 컬러 그림은 달라고 할 때만 만든다
         self.cam_name = scene.robot.body_cam
         self.cam = m.camera(self.cam_name).id
@@ -97,7 +98,7 @@ class CameraDetector:
         """지금 Body 카메라에 보이는 불 · 연기 · 사람."""
         W, H, f = self.width, self.height, self.focal
         m = self.scene.model
-        ids = self.renderer.render(data, self.cam)
+        ids = self.renderer.render(data, self.cam, hide=self._water)
         self.frames += 1
         inst = self._lut[ids + 1]
         vv, uu = np.nonzero(inst >= 0)

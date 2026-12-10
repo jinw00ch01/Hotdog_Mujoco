@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
-project(hotdog_core VERSION 0.2.0 LANGUAGES CXX)
+project(hotdog_core VERSION 0.3.0 LANGUAGES CXX)
 
-# Hotdog 의 C++ 부분: 층 지도, 경로 탐색, 경로 따라가기, 임무 상태기계.
+# Hotdog 의 C++ 부분: 층 지도, 경로 탐색, 경로 따라가기, 임무 상태기계, 물대포의 물 구슬.
 # ROS 나 MuJoCo 에 기대지 않는 순수 C++17 라이브러리이고, 파이썬(ctypes)과 ROS 2 노드가 함께 쓴다.
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -17,6 +17,7 @@ add_library(hotdog_core SHARED
   src/planner.cpp
   src/follower.cpp
   src/mission.cpp
+  src/water.cpp
   src/c_api.cpp
 )
 target_include_directories(hotdog_core PUBLIC

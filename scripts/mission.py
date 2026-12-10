@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hotdog.mission import core
 from hotdog.mission.runner import MissionRunner
+from hotdog.mission.water import DROPS
 from hotdog.scene import make_scene
 
 
@@ -47,7 +48,7 @@ def main():
     args = ap.parse_args()
 
     filament = args.video is not None or args.detector == "camera"
-    scene = make_scene(classic=not filament, lamp_shadows=False, spawn="entrance")
+    scene = make_scene(classic=not filament, lamp_shadows=False, spawn="entrance", water_drops=DROPS)
     runner = MissionRunner(scene, top_floor=args.floors or None, return_home=not args.no_return,
                            walk_speed=args.speed or None, verbose=not args.quiet, detector=args.detector)
     video = None
@@ -78,7 +79,11 @@ def main():
           f" (헛것이나 두 번 센 것 {s['people_extra']}, 위치 오차 평균 {s['person_position_error']:.2f} m)")
     print(f"  연기: {s['smokes_total']}곳 가운데 {s['smokes_found']}곳 발견 (두 번 센 것 {s['smokes_extra']})")
     print(f"  수색을 마친 층 {s['floors_done']}, 건너뛴 살필 곳 {s['viewpoints_skipped']}, 묶여서 물러난 횟수 {s['stuck']}")
-    print(f"  물을 쏜 시간 {s['spray_time']:.0f} 초 (불에 맞은 시간 {s['spray_on_target']:.0f} 초)")
+    hit = 100.0 * s["drops_on_fire"] / max(s["drops_fired"], 1)
+    print(f"  물을 쏜 시간 {s['spray_time']:.0f} 초, 물 구슬 {s['drops_fired']}개 가운데 불에 맞은 것 "
+          f"{s['drops_on_fire']}개 ({hit:.0f}%)")
+    print(f"  소화를 시작해서 꺼질 때까지 중앙값 {s['douse_time_median']:.1f} 초 (최대 {s['douse_time_max']:.1f} 초), "
+          f"그동안 쏜 구슬의 {100 * s['douse_hit_ratio']:.0f}% 가 맞음 (가장 낮은 불 {100 * s['douse_hit_ratio_min']:.0f}%)")
     if args.map:
         from hotdog.mission.report import draw_map
         draw_map(runner, args.map_floors or None, scale=args.map_scale).save(args.map)

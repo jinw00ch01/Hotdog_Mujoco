@@ -69,12 +69,13 @@ class Scene:
 def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = None,
                hazards: bool = True, spawn: Spawn | str = "entrance",
                props: list[Prop] | None = None, classic: bool = False,
-               lamp_shadows: bool = True, lidar_markers: int = 0) -> Scene:
+               lamp_shadows: bool = True, lidar_markers: int = 0, water_drops: int = 0) -> Scene:
     """props=None 이면 기본 가구 배치, [] 이면 빈 건물.
 
     classic: 고전 OpenGL 렌더러(mujoco.viewer, mujoco.Renderer)로 볼 때 켠다 (불꽃 재질이 다르다).
     lamp_shadows: 천장등이 그림자를 만들지. 끄면 렌더가 빨라진다.
     lidar_markers: 라이다 점을 그릴 작은 공의 개수 (set_markers 로 옮긴다).
+    water_drops: 물대포의 물 구슬을 그릴 공의 개수 (WaterPool 이 옮긴다). 0 이면 물은 계산만 되고 보이지 않는다.
     """
     cfg = cfg or BuildingConfig()
     scenario = scenario if scenario is not None else (default_scenario(cfg) if hazards else Scenario())
@@ -83,8 +84,9 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = No
         f'<geom name="marker{k}" class="visual" castshadow="false" type="sphere" size="0.035" '
         f'pos="0 0 {MARKER_PARK_Z}" material="marker"/>' for k in range(lidar_markers))
     world = "\n    ".join([interior_xml(cfg, lamp_shadows=lamp_shadows), street_xml(cfg), props_xml(cfg, props),
-                            hazards_xml(cfg, scenario), markers, CHASE_BODY_XML.format(fovy=50)])
-    assets = (HAZARD_ASSETS_CLASSIC if classic else HAZARD_ASSETS) + prop_assets(props) + MARKER_ASSET
+                            hazards_xml(cfg, scenario), markers, water_xml(water_drops),
+                            CHASE_BODY_XML.format(fovy=50)])
+    assets = (HAZARD_ASSETS_CLASSIC if classic else HAZARD_ASSETS) + prop_assets(props) + MARKER_ASSET + WATER_ASSET
     xml = building_xml(cfg, extra_worldbody=world, extra_asset=assets)
     spec = mujoco.MjSpec.from_string(xml)
     spec.attach(go2_spec(), frame=spec.worldbody.add_frame(), prefix=ROBOT_PREFIX)
@@ -120,6 +122,56 @@ def set_markers(model: mujoco.MjModel, points) -> None:
     k = min(n, len(points))
     if k:
         pos[:k] = np.asarray(points)[:k]
+
+
+WATER_ASSET = """
+    <texture type="2d" name="water" builtin="flat" rgb1="0.12 0.42 1.0" width="8" height="8"/>
+    <material name="water" rgba="0.3 0.6 1 0.9" emission="0.3" roughness="0.2" metallic="0"><layer texture="water" role="emissive"/></material>
+    <material name="steam" rgba="0.93 0.94 0.96 0.3" roughness="1" metallic="0"/>
+"""
+# 물 알갱이 종류마다의 이름과 공 반지름 (m), 전체 개수(water_drops)에 대한 비율
+WATER_KINDS = (("water", 0.02, 1.0), ("splash", 0.011, 1.0), ("steam", 0.065, 0.34))
+
+
+def water_xml(count: int) -> str:
+    """물 구슬 · 튄 물방울 · 김을 그릴 공들. 쓰지 않는 것은 땅속에 둔다."""
+    out = []
+    for name, size, share in WATER_KINDS:
+        material = "steam" if name == "steam" else "water"
+        out += [f'<geom name="{name}{k}" class="visual" castshadow="false" type="sphere" size="{size}" '
+                f'pos="0 0 {MARKER_PARK_Z}" material="{material}"/>' for k in range(int(count * share))]
+    return "\n    ".join(out)
+
+
+class WaterPool:
+    """모델 안에 미리 넣어 둔 공들을 물 알갱이 위치로 옮긴다 (make_scene 의 water_drops).
+
+    라이다 점 표시와 같은 방식이다. Filament 장면에는 덧그리기 통로가 없어서 모델의 도형을 쓴다.
+    """
+
+    def __init__(self, model: mujoco.MjModel):
+        self.model = model
+        self.ranges = []                 # 종류(0 구슬, 1 튄 물방울, 2 김)마다 (첫 geom 번호, 개수)
+        for name, _, _ in WATER_KINDS:
+            first = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{name}0")
+            n = 0
+            while first >= 0 and first + n < model.ngeom and model.geom(first + n).name == f"{name}{n}":
+                n += 1
+            self.ranges.append((first, n))
+        self.geoms = np.concatenate([np.arange(first, first + n) for first, n in self.ranges if n] or
+                                    [np.zeros(0, dtype=int)]).astype(int)
+
+    def show(self, xyz: np.ndarray, kind: np.ndarray) -> None:
+        for k, (first, n) in enumerate(self.ranges):
+            if not n:
+                continue
+            pos = self.model.geom_pos[first:first + n]
+            pos[:] = (0.0, 0.0, MARKER_PARK_Z)
+            pts = xyz[kind == k][:n]
+            pos[:len(pts)] = pts
+
+    def clear(self) -> None:
+        self.show(np.zeros((0, 3)), np.zeros(0, dtype=int))
 
 
 def sync_world_geoms(model: mujoco.MjModel, data: mujoco.MjData) -> None:

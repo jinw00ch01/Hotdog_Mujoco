@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define HD_ABI_VERSION 2
+#define HD_ABI_VERSION 3
 
 typedef struct hd_mission hd_mission;
 
@@ -37,6 +37,8 @@ typedef struct hd_config {
   double stairs_timeout;
   double stuck_time;
   double nozzle_height;
+  double cannon_forward;
+  double barrel_length;
   double water_speed;
   double fall_up_z;
 } hd_config;
@@ -82,8 +84,33 @@ typedef struct hd_viewpoint {
   int32_t state;                       /* 0 아직, 1 다녀옴, 2 건너뜀 */
 } hd_viewpoint;
 
+typedef struct hd_water hd_water;
+
+typedef struct hd_water_config {
+  double speed;            /* 노즐을 떠나는 속도 (m/s) */
+  double rate;             /* 1 초에 쏘는 구슬 수 */
+  double spread;           /* 방향의 흩어짐 (rad) */
+  double speed_jitter;
+  double gravity;
+  double lifetime;
+  double damage;           /* 구슬 하나가 불에서 깎는 HP */
+  double splash_life;
+  double steam_life;
+  double steam_rise;
+  int32_t splash;
+  int32_t steam_every;
+  int32_t max_particles;
+  uint32_t seed;
+} hd_water_config;
+
+typedef struct hd_water_stats {
+  int64_t fired, hit_fire, hit_world, expired;
+  double spray_time, on_target_time;
+} hd_water_stats;
+
 HD_API int hd_abi_version(void);
-HD_API int hd_sizeof(int which);       /* 0 config, 1 detection, 2 input, 3 output, 4 object, 5 event, 6 viewpoint */
+/* 0 config, 1 detection, 2 input, 3 output, 4 object, 5 event, 6 viewpoint, 7 water_config, 8 water_stats */
+HD_API int hd_sizeof(int which);
 HD_API void hd_default_config(hd_config* cfg);
 
 HD_API hd_mission* hd_mission_create(const hd_config* cfg);
@@ -110,6 +137,26 @@ HD_API int hd_mission_clearance(hd_mission* m, int floor, float* out, int n);
 HD_API int hd_plan(int nx, int ny, double res, double x0, double y0, const uint8_t* occ, double radius,
                    double sx, double sy, double gx, double gy, double* xy, int max_points);
 HD_API double hd_aim_tilt(double d, double dz, double water_speed);
+
+/* 물대포의 물 구슬 (hotdog/water.hpp). 한 걸음은 begin → (세계와의 충돌 검사) → end 순서다. */
+HD_API void hd_water_default_config(hd_water_config* cfg);
+HD_API hd_water* hd_water_create(const hd_water_config* cfg);
+HD_API void hd_water_destroy(hd_water* w);
+/* 바닥 (x, y, z) 에 선 반지름 radius, 높이 height 의 불. 번호를 돌려준다. */
+HD_API int hd_water_add_fire(hd_water* w, double x, double y, double z, double radius, double height, double hp);
+HD_API double hd_water_fire_hp(hd_water* w, int id);
+HD_API void hd_water_set_fire_hp(hd_water* w, int id, double hp);
+/* nozzle, dir, vel: 3개씩. seg 에 선분(시작 xyz, 끝 xyz)을 max 개까지 써 주고 선분 수를 돌려준다. */
+HD_API int hd_water_begin(hd_water* w, double dt, int spraying, const double* nozzle, const double* dir,
+                          const double* vel, double* seg, int max);
+/* fraction: 선분마다 세계에 닿은 곳 (0~1, 안 닿았으면 음수). normal: 선분마다 닿은 면의 법선 3개 (NULL 가능). */
+HD_API void hd_water_end(hd_water* w, const double* fraction, const double* normal, int n);
+/* 이번 end 에서 구슬을 맞은 불의 번호들. 개수를 돌려준다. */
+HD_API int hd_water_hit_fires(hd_water* w, int32_t* ids, int max);
+/* 살아 있는 알갱이의 위치(xyz)와 종류(0 구슬, 1 튄 물방울, 2 김). 개수를 돌려준다. */
+HD_API int hd_water_particles(hd_water* w, double* xyz, int32_t* kind, int max);
+HD_API void hd_water_get_stats(hd_water* w, hd_water_stats* out);
+HD_API void hd_water_clear(hd_water* w);
 
 #ifdef __cplusplus
 }

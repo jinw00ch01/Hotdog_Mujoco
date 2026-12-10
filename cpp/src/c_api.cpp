@@ -4,12 +4,18 @@
 #include <vector>
 
 #include "hotdog/mission.hpp"
+#include "hotdog/water.hpp"
 
 using namespace hotdog;
 
 struct hd_mission {
   Mission mission;
   explicit hd_mission(const MissionConfig& cfg) : mission(cfg) {}
+};
+
+struct hd_water {
+  WaterJet jet;
+  explicit hd_water(const WaterParams& p) : jet(p) {}
 };
 
 namespace {
@@ -33,6 +39,8 @@ MissionConfig to_config(const hd_config& c) {
   m.stairs_timeout = c.stairs_timeout;
   m.stuck_time = c.stuck_time;
   m.nozzle_height = c.nozzle_height;
+  m.cannon_forward = c.cannon_forward;
+  m.barrel_length = c.barrel_length;
   m.water_speed = c.water_speed;
   m.fall_up_z = c.fall_up_z;
   return m;
@@ -53,6 +61,8 @@ int hd_sizeof(int which) {
     case 4: return sizeof(hd_object);
     case 5: return sizeof(hd_event);
     case 6: return sizeof(hd_viewpoint);
+    case 7: return sizeof(hd_water_config);
+    case 8: return sizeof(hd_water_stats);
     default: return 0;
   }
 }
@@ -77,6 +87,8 @@ void hd_default_config(hd_config* c) {
   c->stairs_timeout = m.stairs_timeout;
   c->stuck_time = m.stuck_time;
   c->nozzle_height = m.nozzle_height;
+  c->cannon_forward = m.cannon_forward;
+  c->barrel_length = m.barrel_length;
   c->water_speed = m.water_speed;
   c->fall_up_z = m.fall_up_z;
 }
@@ -198,5 +210,114 @@ int hd_plan(int nx, int ny, double res, double x0, double y0, const uint8_t* occ
 }
 
 double hd_aim_tilt(double d, double dz, double water_speed) { return Mission::aim_tilt(d, dz, water_speed); }
+
+void hd_water_default_config(hd_water_config* c) {
+  const WaterParams p;
+  c->speed = p.speed;
+  c->rate = p.rate;
+  c->spread = p.spread;
+  c->speed_jitter = p.speed_jitter;
+  c->gravity = p.gravity;
+  c->lifetime = p.lifetime;
+  c->damage = p.damage;
+  c->splash_life = p.splash_life;
+  c->steam_life = p.steam_life;
+  c->steam_rise = p.steam_rise;
+  c->splash = p.splash;
+  c->steam_every = p.steam_every;
+  c->max_particles = p.max_particles;
+  c->seed = p.seed;
+}
+
+hd_water* hd_water_create(const hd_water_config* c) {
+  WaterParams p;
+  p.speed = c->speed;
+  p.rate = c->rate;
+  p.spread = c->spread;
+  p.speed_jitter = c->speed_jitter;
+  p.gravity = c->gravity;
+  p.lifetime = c->lifetime;
+  p.damage = c->damage;
+  p.splash_life = c->splash_life;
+  p.steam_life = c->steam_life;
+  p.steam_rise = c->steam_rise;
+  p.splash = c->splash;
+  p.steam_every = c->steam_every;
+  p.max_particles = c->max_particles;
+  p.seed = c->seed;
+  return new hd_water(p);
+}
+
+void hd_water_destroy(hd_water* w) { delete w; }
+
+int hd_water_add_fire(hd_water* w, double x, double y, double z, double radius, double height, double hp) {
+  return w->jet.add_fire({x, y, z}, radius, height, hp);
+}
+
+double hd_water_fire_hp(hd_water* w, int id) {
+  return id >= 0 && id < w->jet.fire_count() ? w->jet.fire(id).hp : 0.0;
+}
+
+void hd_water_set_fire_hp(hd_water* w, int id, double hp) {
+  if (id >= 0 && id < w->jet.fire_count()) w->jet.set_fire_hp(id, hp);
+}
+
+int hd_water_begin(hd_water* w, double dt, int spraying, const double* nozzle, const double* dir, const double* vel,
+                   double* seg, int max) {
+  const int n = w->jet.begin(dt, spraying != 0, {nozzle[0], nozzle[1], nozzle[2]}, {dir[0], dir[1], dir[2]},
+                             vel != nullptr ? Vec3{vel[0], vel[1], vel[2]} : Vec3{});
+  for (int i = 0; i < std::min(n, max); ++i) {
+    Vec3 a, b;
+    w->jet.segment(i, a, b);
+    double* s = seg + 6 * i;
+    s[0] = a.x;
+    s[1] = a.y;
+    s[2] = a.z;
+    s[3] = b.x;
+    s[4] = b.y;
+    s[5] = b.z;
+  }
+  return n;
+}
+
+void hd_water_end(hd_water* w, const double* fraction, const double* normal, int n) {
+  // 선분 수가 맞지 않으면 (버퍼가 모자랐으면) 충돌이 없었던 것으로 친다
+  const bool ok = n == w->jet.segment_count();
+  w->jet.end(ok ? fraction : nullptr, ok ? normal : nullptr);
+}
+
+int hd_water_hit_fires(hd_water* w, int32_t* ids, int max) {
+  const auto& hit = w->jet.hit_fires();
+  const int n = std::min(max, static_cast<int>(hit.size()));
+  for (int i = 0; i < n; ++i) ids[i] = hit[static_cast<std::size_t>(i)];
+  return static_cast<int>(hit.size());
+}
+
+int hd_water_particles(hd_water* w, double* xyz, int32_t* kind, int max) {
+  int n = 0;
+  for (const Particle& q : w->jet.particles()) {
+    if (!q.alive) continue;
+    if (n < max) {
+      xyz[3 * n] = q.pos.x;
+      xyz[3 * n + 1] = q.pos.y;
+      xyz[3 * n + 2] = q.pos.z;
+      kind[n] = static_cast<int>(q.kind);
+    }
+    ++n;
+  }
+  return n;
+}
+
+void hd_water_get_stats(hd_water* w, hd_water_stats* out) {
+  const WaterStats& s = w->jet.stats();
+  out->fired = s.fired;
+  out->hit_fire = s.hit_fire;
+  out->hit_world = s.hit_world;
+  out->expired = s.expired;
+  out->spray_time = s.spray_time;
+  out->on_target_time = s.on_target_time;
+}
+
+void hd_water_clear(hd_water* w) { w->jet.clear(); }
 
 }  // extern "C"
