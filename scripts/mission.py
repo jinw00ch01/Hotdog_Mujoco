@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--video", type=Path, help="추적 카메라 영상 파일")
     ap.add_argument("--video-speed", type=float, default=1.0,
                     help="영상 빨리 감기 배수 (1 이면 실제 속도, 4 면 4배속이고 화면에 x4 라고 적힌다)")
+    ap.add_argument("--video-size", default="960x540", help="영상 크기 (가로x세로)")
     ap.add_argument("--json", type=Path, help="결과 요약을 JSON 으로 저장")
     ap.add_argument("--detector", default="camera", choices=["camera", "truth"],
                     help="camera: Body 카메라 그림에서 찾는다 (기본). truth: 정답 위치에서 가림만 따진다")
@@ -54,7 +55,8 @@ def main():
     video = None
     if args.video:
         from hotdog.render import ChaseVideo
-        video = ChaseVideo(scene, args.video, speed=args.video_speed)
+        width, height = (int(v) for v in args.video_size.lower().split("x"))
+        video = ChaseVideo(scene, args.video, width=width, height=height, speed=args.video_speed)
     d = scene.data
     limit = args.timeout or 900.0 * int(runner.core.config.top_floor)
     t0 = time.time()

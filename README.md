@@ -22,7 +22,15 @@
 |---|---|
 | ![1층](docs/images/lidar_floor1.png) | ![2~10층](docs/images/floors.png) |
 
-## 지금 되는 것 (0~5단계)
+## 데모 영상
+
+![데모 영상의 장면들](docs/images/demo.png)
+
+2층까지 가는 임무에서 장면을 골라 붙인 1분 52초짜리 영상의 장면들이다 (1600x900, 모든 장면이 실제 속도이고 장면 사이만 잘랐다).
+1층에서 불을 찾아 물대포로 끄고 사람을 찾는 장면, 계단을 오르는 장면, ROS 2 웹 HUD 로 2층의 소화를 지켜보는 장면, 임무 완료 순이다.
+영상 파일(14 MiB)은 저장소에 넣지 않았다. 아래 "설치와 실행" 의 "데모 영상 만들기" 대로 다시 만들 수 있다.
+
+## 지금 되는 것 (0~6단계)
 
 - 파이썬 코드로 만드는 10층 건물 MJCF: 24 m x 14 m, 높이 27 m, 층마다 방 6개 · 복도 · 로비, 북동쪽 ㄷ자 계단 (단 높이 15 cm, 디딤판 28 cm)
 - 층별 용도 (주상복합): 1층 상가(편의점 · 카페 · 방재실), 2~6층 사무실(서버실 · 회의실 · 휴게실, 5층은 구내식당),
@@ -91,7 +99,7 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 - `.venv/bin/python scripts/mission.py` 창 없이 임무를 처음부터 끝까지 돌리고 결과를 정답과 견준다
   (`--floors 2` 2층까지만, `--no-return` 꼭대기 층에서 끝, `--map out.png` 지나간 길 그림, `--video out.mp4` 추적 카메라 영상,
   `--json out.json` 결과 숫자, `--detector truth` 카메라 그림 없이 정답 위치로 감지).
-  영상은 실제 속도로 저장된다. `--video-speed 4` 로 줄이면 화면 구석에 "x4 speed" 가 찍힌다
+  영상은 실제 속도로 저장된다. `--video-speed 4` 로 줄이면 화면 구석에 "x4 speed" 가 찍힌다. `--video-size 1600x900` 으로 크기를 바꾼다
 - `.venv/bin/python scripts/perception_test.py` 창 없이 카메라 감지기를 정답과 견준다
   (`--poses 100` 층마다 볼 자리 수, `--image out.png` 감지 상자를 그린 그림)
 
@@ -126,6 +134,28 @@ scripts/ros_up.sh
   `ros2 run hotdog_mission mission_node`, `ros2 run hotdog_hud hud`, `.venv/bin/python scripts/ros_sim.py` 를 각각 돌린다
 
 토픽은 이 컴퓨터 밖으로 나가지 않게 해 두었다 (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`). HUD 도 이 컴퓨터에서만 열린다.
+
+### 데모 영상 만들기
+
+추적 카메라 영상과 HUD 녹화를 따로 만든 뒤 장면을 잘라 붙인다. ffmpeg, google-chrome, 한글 글꼴(나눔고딕이나 Noto Sans CJK)을 쓴다.
+
+```bash
+mkdir -p build/demo
+# 1. 추적 카메라 영상 (2층에 올라선 직후까지. 임무를 도중에 끊으므로 "실패" 라고 적고 끝나는 것이 맞다)
+.venv/bin/python scripts/mission.py --floors 2 --timeout 250 --video build/demo/chase.mp4 --video-size 1600x900 | tee build/demo/chase.log
+# 2. 다른 터미널에서 임무를 대기 상태로 띄워 두고 (녹화가 끝나면 Ctrl-C)
+scripts/ros_up.sh top_floor:=2 autostart:=false | tee build/demo/hud.log
+# 3. HUD 를 녹화하면서 임무를 시작시킨다 (임무가 끝나면 녹화도 끝난다, 9분쯤)
+.venv/bin/python scripts/hud_capture.py --video build/demo/hud.mp4 --times build/demo/hud.json --start --until "m => m.status && m.status.state === 7" --tail 4
+# 4. 장면을 잘라 제목 · 자막과 함께 붙인다
+.venv/bin/python scripts/make_demo.py --dir build/demo --out build/demo/hotdog_demo.mp4
+```
+
+- 장면은 기록(`chase.log`, `hud.log`)에 적힌 사건의 시각으로 고른다: 임무 시작부터 첫 사람 발견까지, 2층 도착 전 21초,
+  2층의 첫 불을 찾아 끌 때까지, 2층의 세 번째 불, 임무 완료. 빨리 감기는 하지 않는다.
+- HUD 녹화는 헤드리스 크롬의 화면을 초당 10장씩 실제 시간에 맞춰 찍는다. `scripts/hud_capture.py --out hud.png` 는 한 장만 찍고,
+  `--when "m => m.cannon && m.cannon.spray"` 처럼 HUD 상태로 찍을 순간을 고를 수 있다 (위의 HUD 그림을 이렇게 찍었다).
+- 영상이 19 MiB 를 넘으면 화질을 낮춰 다시 만든다 (`--max-mib`). `--sheet out.png` 는 장면마다 한 장씩 뽑아 한 그림으로 붙인다.
 
 ## 보행 강화학습
 
@@ -461,7 +491,7 @@ HUD 가 보여 주는 것은 임무 노드가 "안다고 믿는 것" 이다. 불
 | `ros2/hotdog_mission/` | C++ 임무 노드 (rclcpp). `cpp/` 의 `hotdog_core` 소스를 함께 컴파일한다. 전체를 띄우는 launch 파일 |
 | `ros2/hotdog_hud/` | 웹 HUD 노드 (rclpy + 표준 라이브러리 HTTP 서버)와 화면(`web/`: HTML · CSS · 자바스크립트, 바깥 라이브러리 없음) |
 | `policies/walk.npz` | 학습한 보행 정책 (관측 정규화 + MLP 가중치) |
-| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 단 높이별 평가(`eval_walk.py`), 건물 보행 시험(`walk_test.py`), 임무(`mission.py`), 카메라 감지 평가(`perception_test.py`), ROS 2 빌드 · 실행 · 시험(`ros_build.sh`, `ros_up.sh`, `ros_sim.py`, `ros_test.py`) |
+| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 단 높이별 평가(`eval_walk.py`), 건물 보행 시험(`walk_test.py`), 임무(`mission.py`), 카메라 감지 평가(`perception_test.py`), ROS 2 빌드 · 실행 · 시험(`ros_build.sh`, `ros_up.sh`, `ros_sim.py`, `ros_test.py`), HUD 화면 찍기와 녹화(`hud_capture.py`), 데모 영상 잘라 붙이기(`make_demo.py`) |
 
 ## 로드맵
 
@@ -473,11 +503,14 @@ HUD 가 보여 주는 것은 임무 노드가 "안다고 믿는 것" 이다. 불
 | 3 | 카메라 인식: 불 · 연기 · 사람 (세그멘테이션 정답 → 필요하면 YOLO 학습) | Python | 완료 (YOLO 는 필요 없어 학습하지 않음) |
 | 4 | 소화: 노즐에서 물 구슬 발사, 맞으면 불 HP 감소 · 불꽃 축소 | C++ | 완료 |
 | 5 | ROS 2 Jazzy 브리지 + 웹 HUD (지도 · 카메라 · 감지 알림 · 화재 현황) | C++ / Python | 완료 |
-| 6 | 데모 영상, 마무리 | | 예정 |
+| 6 | 데모 영상, 마무리 | Python | 완료 |
 
 C++ 과 Python 을 함께 쓴다. 판단하는 쪽은 C++: 지도와 경로 계획, 임무 상태기계, 물 구슬과 소화, ROS 2 임무 노드.
 `hotdog_core` 라이브러리 하나를 파이썬 시뮬레이션(ctypes)과 rclcpp 노드가 함께 쓴다. 세계와 데이터 쪽은 Python: 월드 생성,
 물리 스텝과 화면(Filament 렌더러가 파이썬 쪽에 있다), RL 학습과 정책 추론, 카메라 인식, 시뮬레이터 노드와 웹 HUD 노드(rclpy).
+
+로드맵의 단계는 모두 끝났다. 더 해 본다면 아래 "한계" 에 적은 것들이 다음 일이다: 라이다로 지도를 만들고 위치를 추정하기(SLAM),
+그림에서 배운 감지기, 몸통 속도 추정기, 실제 3D 모델과 텍스처.
 
 ## 한계
 
