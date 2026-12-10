@@ -9,11 +9,14 @@
     python scripts/view.py --view chase    # free(자유 시점) | chase(추적 카메라) | body(정면 Body 카메라)
     python scripts/view.py --fast          # 천장등 그림자를 꺼서 더 빠르게
     python scripts/view.py --classic       # 예전 MuJoCo 기본 뷰어(고전 OpenGL)로 보기
+    python scripts/view.py --stand         # 학습한 보행 정책 대신 제자리 서 있기 제어기
 
 조작: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 를 누르면 위아래), 휠 확대/축소.
 키: 1~9, 0 로봇을 그 층으로 (0 은 10층) · PageUp/PageDown 한 층 위/아래 · E 출입구 앞 · S 1층 계단 앞
     C 시점 바꾸기 (자유 → 추적 → Body) · F 로봇 따라가기 · L 라이다 점 켜고 끄기 · Esc 종료
-로봇은 아직 걷지 못하고 제자리에 서 있기만 한다.
+걷기 (policies/walk.npz 가 있을 때): 방향키 ↑↓ 앞뒤, ←→ 제자리 회전, Shift+←→ 옆걸음, 누르는 동안만 움직인다.
+    U 계단으로 한 층 올라가기 · D 한 층 내려가기 (계단 앞에서 누른다, 방향키를 누르면 멈춘다)
+    기본 뷰어(--classic)에서는 방향키를 누를 때마다 속도가 조금씩 바뀌고 End 키로 멈춘다.
 """
 
 import argparse
@@ -27,7 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mujoco
 import numpy as np
 
+from hotdog.control.route import RouteFollower, stair_route
 from hotdog.control.stand import StandController
+from hotdog.control.walk import DEFAULT_POLICY, WalkController
 from hotdog.scene import floor_spawn, make_scene, set_cutaway, set_markers, spawn_points, sync_world_geoms
 from hotdog.world.hazards import HazardAnimator
 
@@ -42,7 +47,15 @@ class Simulation:
         self.model, self.data = self.scene.model, self.scene.data
         if args.cutaway:
             set_cutaway(self.model)
-        self.controller = StandController(self.scene.robot)
+        if args.stand or not DEFAULT_POLICY.exists():
+            if not args.stand:
+                print(f"보행 정책({DEFAULT_POLICY})이 없어 제자리에 서 있기만 합니다.", flush=True)
+            self.controller = StandController(self.scene.robot)
+        else:
+            self.controller = WalkController(self.scene.robot)
+            self.controller.command[:] = [float(v) for v in args.command.split(",")]
+        self.walking = isinstance(self.controller, WalkController)
+        self.route: RouteFollower | None = None
         self.animator = HazardAnimator(self.model, self.scene.scenario)
         self.spawns = spawn_points(self.scene.cfg)
         self.show_lidar = args.lidar
@@ -62,6 +75,9 @@ class Simulation:
     def respawn(self, name: str):
         if name in self.spawns:
             self.scene.reset(name)
+            if self.walking:
+                self.controller.reset()
+            self.route = None
             self.rebase()
             return True
         return False
@@ -75,10 +91,30 @@ class Simulation:
             return floor_spawn(cfg, int(np.clip(self.floor + (1 if char == "+" else -1), 1, cfg.floors)))
         return {"E": "entrance", "S": "stairs"}.get(char)
 
+    def climb(self, up: bool) -> bool:
+        """계단으로 한 층 오르거나 내려가는 경로를 따라가기 시작한다."""
+        if not self.walking:
+            return False
+        f = self.floor
+        to = int(np.clip(f + (1 if up else -1), 1, self.scene.cfg.floors))
+        if to == f:
+            return False
+        self.route = RouteFollower(stair_route(self.scene.cfg, f, to))
+        print(f"{f}층 → {to}층 계단으로 이동", flush=True)
+        return True
+
     def advance(self):
         """실제 시간만큼 물리를 진행한다 (한 화면에 최대 50 스텝)."""
         m, d = self.model, self.data
         steps = 0
+        if self.route is not None:              # 계단 경로를 따라가는 중이면 속도 명령을 경로가 정한다
+            r = self.scene.robot
+            w, x, y, z = d.qpos[r.base_qadr + 3:r.base_qadr + 7]
+            yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+            self.controller.command[:] = self.route.command(r.base_pos(d), yaw)
+            if self.route.done:
+                self.route = None
+                print(f"도착: {self.floor}층", flush=True)
         while d.time - self.sim0 < time.time() - self.wall0 and steps < 50:
             self.controller.step(d)
             mujoco.mj_step(m, d)
@@ -139,6 +175,10 @@ def run_filament(args):
             state["follow"] = not state["follow"]
         elif key == glfw.KEY_L:
             sim.show_lidar = not sim.show_lidar
+        elif key in (glfw.KEY_UP, glfw.KEY_DOWN, glfw.KEY_LEFT, glfw.KEY_RIGHT):
+            sim.route = None                    # 걷기 명령은 아래에서 누르고 있는 동안 읽는다
+        elif key in (glfw.KEY_U, glfw.KEY_D):
+            sim.climb(up=key == glfw.KEY_U)
         else:
             char = {glfw.KEY_PAGE_UP: "+", glfw.KEY_PAGE_DOWN: "-"}.get(key) or (chr(key) if 32 <= key < 127 else "")
             if char and sim.respawn(sim.key_spawn(char)):
@@ -172,8 +212,27 @@ def run_filament(args):
 
     start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
     help_text = "1-9,0 floor   PgUp/PgDn   E entrance   S stairs   C view   F follow   L lidar   Esc quit"
+    if sim.walking:
+        help_text = "arrows walk/turn   Shift+arrows side step   U/D stairs up/down   " + help_text
     shadows = None if args.fast else LampShadows(model)
+    cmd = sim.controller.command if sim.walking else None
+    fixed_cmd = cmd.copy() if cmd is not None else None     # --command 로 준 값 (방향키를 놓으면 이 값)
+    last_t = time.time()
     while not glfw.window_should_close(window) and not state["quit"]:
+        now = time.time()
+        dt, last_t = min(now - last_t, 0.1), now
+        if cmd is not None and sim.route is None:   # 누르고 있는 방향키로 속도 명령, 부드럽게 바꾼다
+            held = lambda k: glfw.get_key(window, k) == glfw.PRESS
+            shift = held(glfw.KEY_LEFT_SHIFT) or held(glfw.KEY_RIGHT_SHIFT)
+            want = fixed_cmd.copy()
+            if held(glfw.KEY_UP) or held(glfw.KEY_DOWN):
+                want[0] = 1.0 if held(glfw.KEY_UP) else -0.6
+            side = (1.0 if held(glfw.KEY_LEFT) else 0.0) - (1.0 if held(glfw.KEY_RIGHT) else 0.0)
+            if side and shift:
+                want[1] = 0.4 * side
+            elif side:
+                want[2] = 1.0 * side
+            cmd += np.clip(want - cmd, -2.0 * dt, 2.0 * dt)
         sim.advance()
         set_markers(model, sim.points if sim.points is not None else [])
         if state["follow"]:
@@ -189,8 +248,9 @@ def run_filament(args):
             mujoco.mjr_drawPixels(np.ascontiguousarray(image[::-1]).ravel(), None, viewport, context)
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,
                                help_text, f"{fps:4.0f} fps", context)
+            walk = f"   cmd {cmd[0]:+.1f} {cmd[1]:+.1f} m/s {cmd[2]:+.1f} rad/s" if cmd is not None else ""
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT, viewport,
-                               f"{labels[state['view']]}   {sim.floor}F", "", context)
+                               f"{labels[state['view']]}   {sim.floor}F{walk}", "", context)
             glfw.swap_buffers(window)
         glfw.poll_events()
         frames += 1
@@ -226,6 +286,16 @@ def run_classic(args):
         while viewer.is_running():
             if pending:
                 key = pending.pop()
+                # 방향키(GLFW 262~265)로 속도를 조금씩 바꾸고 End(269)로 멈춘다
+                if sim.walking and key in (262, 263, 264, 265, 269):
+                    c = sim.controller.command
+                    if key == 269:
+                        c[:] = 0
+                    else:
+                        i, step = {265: (0, 0.2), 264: (0, -0.2), 263: (2, 0.3), 262: (2, -0.3)}[key]
+                        c[i] = float(np.clip(c[i] + step, -1.0, 1.0))
+                    print(f"명령: 앞 {c[0]:+.1f} m/s, 회전 {c[2]:+.1f} rad/s", flush=True)
+                    continue
                 # 기본 뷰어가 글자 키를 이미 쓰고 있어서 숫자 키와 PageUp/PageDown(GLFW 266/267)만 받는다
                 char = {266: "+", 267: "-"}.get(key) or (chr(key) if ord("0") <= key <= ord("9") else "")
                 if char and sim.respawn(sim.key_spawn(char)):
@@ -248,6 +318,8 @@ def main():
     ap.add_argument("--view", default="free", choices=["free", "chase", "body"], help="처음 시점 (C 키로 바꾼다)")
     ap.add_argument("--fast", action="store_true", help="천장등 그림자를 끈다 (약 2배 빠름)")
     ap.add_argument("--classic", action="store_true", help="MuJoCo 기본 뷰어(고전 OpenGL 렌더러)")
+    ap.add_argument("--stand", action="store_true", help="보행 정책을 쓰지 않고 제자리에 서 있기만")
+    ap.add_argument("--command", default="0,0,0", help="처음 속도 명령 '앞,옆,회전' (m/s, m/s, rad/s)")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--duration", type=float, default=0.0, help="초. 0 이면 창을 닫을 때까지")

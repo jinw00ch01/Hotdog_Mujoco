@@ -17,8 +17,9 @@ LEG_JOINTS = [f"{leg}_{part}_joint" for leg in ("FL", "FR", "RL", "RR")
               for part in ("hip", "thigh", "calf")]
 LEG_ACTUATORS = [f"{leg}_{part}" for leg in ("FL", "FR", "RL", "RR")
                  for part in ("hip", "thigh", "calf")]
-HOME_LEG_QPOS = np.array([0.0, 0.9, -1.8] * 4)
-HOME_BASE_HEIGHT = 0.27
+# 기본 자세 (FL, FR, RL, RR 순서로 엉덩이 · 허벅지 · 종아리). 계단 발 들기에 여유가 있도록 조금 높게 선다.
+HOME_LEG_QPOS = np.array([0.1, 0.8, -1.5, -0.1, 0.8, -1.5, 0.1, 1.0, -1.5, -0.1, 1.0, -1.5])
+HOME_BASE_HEIGHT = 0.29
 
 
 def find_go2_dir() -> Path:
