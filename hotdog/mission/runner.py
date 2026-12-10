@@ -248,7 +248,14 @@ class MissionRunner:
                 wrong += 1
         count = lambda t: sum(1 for e in self.events if e.type == t)
         water = self.water.stats
+        d = self.scene.data
+        warnings = {mujoco.mjtWarning(i).name.removeprefix("mjWARN_"): int(w.number)
+                    for i, w in enumerate(d.warning) if w.number}
         return {
+            # 물리가 튀면 MuJoCo 는 경고만 세고 상태를 조용히 처음으로 되돌린다 (autoreset). 그래서 여기서 확인한다
+            "physics_warnings": warnings,
+            "physics_diverged": bool(any(k.startswith("BAD") for k in warnings)
+                                     or not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all())),
             "state": core.STATES[self.state], "time": float(self.scene.data.time), "floor": self.floor,
             "fires_total": len(true_fires), "fires_found": fires_found, "fires_extra": fires_extra,
             "fires_out": len(out_true),

@@ -77,8 +77,46 @@ def export_npz(checkpoint: Path, out: Path) -> None:
     print(f"내보냄: {out}  (층 {k}개, 관측 {arrays['w0'].shape[1]}개)")
 
 
+def check_observations(env, exported, worlds: int = 32) -> tuple[float, float]:
+    """같은 로봇 상태에서 학습 환경이 만든 관측과, 건물 쪽 제어기가 센서로 만든 관측이 같은지 본다.
+
+    두 코드는 따로 짜여 있다 (hotdog/rl/env.py 는 torch 로 수천 대를 한꺼번에, hotdog/control/walk.py 는 numpy 로 한 대).
+    항목의 순서나 배율이 한쪽만 바뀌면 정책이 조용히 망가지므로, 학습 환경의 상태를 CPU 모델에 옮겨 놓고 견준다.
+    돌려주는 값: (높이 스캔을 뺀 항목의 최대 차이, 평지에 있는 로봇의 높이 스캔 최대 차이). 높이 스캔은 학습 쪽이
+    높이 표를 읽고 건물 쪽이 광선을 쏘므로, 계단 모서리에서는 원래 다르다. 그래서 평지에서만 견준다.
+    """
+    import mujoco
+
+    from hotdog.control.walk import WalkController
+    from hotdog.robot.go2 import Go2
+
+    mjm = env.tm.model
+    mjd = mujoco.MjData(mjm)
+    ctl = WalkController(Go2(mjm, "go2/"), exported)
+    noise, env.cfg.obs_noise = env.cfg.obs_noise, False
+    theirs = env._observations()["policy"].cpu().numpy().astype(np.float64)
+    env.cfg.obs_noise = noise
+    nscan = len(ctl.scan_pts)
+    qpos, qvel = env.qpos.cpu().numpy().astype(np.float64), env.qvel.cpu().numpy().astype(np.float64)
+    commands, actions = env.commands.cpu().numpy(), env.actions.cpu().numpy()
+    kinds = [env.terrain.kinds[int(c)] for c in env.column.cpu().numpy()]
+    body = scan = 0.0
+    for i in range(min(worlds, env.num_envs)):
+        mjd.qpos[:], mjd.qvel[:] = qpos[i], qvel[i]
+        mujoco.mj_forward(mjm, mjd)                  # 센서 값을 이 상태에 맞춘다
+        ctl.command[:], ctl.action[:] = commands[i], actions[i]
+        mine = ctl.observation(mjd)
+        body = max(body, float(np.abs(mine[:-nscan] - theirs[i, :-nscan]).max()))
+        if kinds[i] == "flat":
+            scan = max(scan, float(np.abs(mine[-nscan:] - theirs[i, -nscan:]).max()))
+    return body, scan
+
+
 def check_export(checkpoint: Path, steps: int = 50) -> float:
-    """같은 관측에 학습 쪽 정책(rsl_rl)과 건물 쪽 정책(numpy 로 내보낸 것)이 같은 행동을 내는지 본다."""
+    """같은 관측에 학습 쪽 정책(rsl_rl)과 건물 쪽 정책(numpy 로 내보낸 것)이 같은 행동을 내는지 본다.
+
+    관측을 만드는 코드도 양쪽이 같은 값을 내는지 함께 본다 (check_observations).
+    """
     import tempfile
 
     import warp as wp
@@ -93,6 +131,9 @@ def check_export(checkpoint: Path, steps: int = 50) -> float:
         export_npz(checkpoint, out)
         exported = WalkPolicy(out)
     env = HotdogWalkEnv(EnvConfig(num_envs=64, lin_vel_obs=exported.lin_vel), seed=0)
+    env.column[:16] = env.terrain.kinds.index("flat")          # 앞의 16대는 평지에 둔다 (높이 스캔 비교용)
+    env._reset_envs(torch.ones(env.num_envs, dtype=torch.bool, device=env.device))
+    env.obs = env._observations()
     runner = OnPolicyRunner(env, runner_cfg(1, 64), log_dir=None, device="cuda:0")
     runner.load(str(checkpoint), load_cfg={"actor": True, "critic": True, "optimizer": False, "iteration": False})
     policy = runner.get_inference_policy(device="cuda:0")
@@ -104,7 +145,11 @@ def check_export(checkpoint: Path, steps: int = 50) -> float:
             worst = max(worst, float(np.abs(mine - action.cpu().numpy()).max()))
             obs, *_ = env.step(action)
     print(f"학습 쪽과 내보낸 정책의 행동 차이 (최대): {worst:.2e}  ->  {'일치' if worst < 1e-3 else '불일치'}")
-    return worst
+    body, scan = check_observations(env, exported)
+    same = body < 1e-3 and scan < 1e-3
+    print(f"학습 환경과 건물 쪽 제어기의 관측 차이 (최대): 몸 상태 {body:.2e}, 평지의 높이 스캔 {scan:.2e}"
+          f"  ->  {'일치' if same else '불일치'}")
+    return max(worst, body, scan)
 
 
 def main():

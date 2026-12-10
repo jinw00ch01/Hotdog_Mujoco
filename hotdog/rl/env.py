@@ -126,6 +126,10 @@ class HotdogWalkEnv:
         self._mass0 = self.mass[:, tm.base_body].clone()
         self._reset_mask = wp.zeros(n, dtype=bool)
         self._reset_mask_t = t(self._reset_mask)
+        # 접촉이나 제약이 버퍼(nconmax, njmax)를 넘치면 MuJoCo Warp 는 넘친 것을 버리고 표시만 남긴다.
+        # 반복 횟수 한도에 닿았다는 표시는 흔하고 해롭지 않으므로 뺀다
+        self.overflow = t(self.d.overflow)
+        self._buffer_bits = sum(int(e) for e in mjw.OverflowType if e.name not in ("ITERATIONS", "LS_ITERATIONS"))
 
         dev = self.device
         self.leg_q = torch.as_tensor(tm.leg_qadr, device=dev)
@@ -173,6 +177,8 @@ class HotdogWalkEnv:
         self.is_up = torch.tensor([k == "stairs_up" for k in self.terrain.kinds], device=dev)
         self.env_origin = z(n, 3)
         self.global_step = 0
+        self.force_limit = torch.as_tensor(mjm.actuator_forcerange[tm.leg_act, 1], device=dev, dtype=torch.float32)
+        self.health = dict(buffer_overflow=z(n, dtype=torch.bool), torque_saturation=z(()), action_clip=z(()), steps=0)
         self.ep_sums: dict[str, torch.Tensor] = {k: z(n) for k in self.cfg.rewards}
         self.extras: dict = {}
 
@@ -414,6 +420,12 @@ class HotdogWalkEnv:
         wp.capture_launch(self._graph)
         self.episode_length_buf += 1
         self.global_step += 1
+        # 보상에 들어가지 않는 건강 지표: 버퍼 넘침, 토크가 한도에 닿은 비율, 행동이 잘린 비율
+        h = self.health
+        h["buffer_overflow"] |= (self.overflow & self._buffer_bits) != 0
+        h["torque_saturation"] += (self.act_force_all[:, self.leg_act].abs() >= 0.999 * self.force_limit).float().mean()
+        h["action_clip"] += (actions.abs() > 10).float().mean()
+        h["steps"] += 1
 
         self._compute_contacts()
         self._update_scan()
@@ -456,6 +468,14 @@ class HotdogWalkEnv:
             extras["log"]["Curriculum/stairs_up_level"] = self.level[self.is_up[self.column]].float().mean().item()
             extras["log"]["Episode/fell"] = fell[done].float().mean().item()
             extras["log"]["Episode/sim_blowup"] = bad.float().mean().item()
+            h = self.health
+            extras["log"]["Sim/buffer_overflow"] = h["buffer_overflow"].float().mean().item()
+            extras["log"]["Sim/torque_saturation"] = (h["torque_saturation"] / h["steps"]).item()
+            extras["log"]["Sim/action_clip"] = (h["action_clip"] / h["steps"]).item()
+            h["buffer_overflow"][:] = False
+            h["torque_saturation"].zero_()
+            h["action_clip"].zero_()
+            h["steps"] = 0
             self._reset_envs(done)
         self.obs = self._observations()
         return self.obs, reward, done.long(), extras
