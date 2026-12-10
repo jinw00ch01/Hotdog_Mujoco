@@ -30,15 +30,20 @@ class FilamentRenderer:
         self._pixels = np.empty((height, width, 3), dtype=np.uint8)
         self._renderer.target("out", self._pixels)
 
-    def render(self, data: mujoco.MjData, camera: str | int | mujoco.MjvCamera) -> np.ndarray:
-        """camera: 모델 카메라 이름/번호 또는 자유 카메라(MjvCamera). (H, W, 3) uint8 복사본을 돌려준다."""
+    def render(self, data: mujoco.MjData, camera: str | int | mujoco.MjvCamera, update: bool = True) -> np.ndarray:
+        """camera: 모델 카메라 이름/번호 또는 자유 카메라(MjvCamera). (H, W, 3) uint8 복사본을 돌려준다.
+
+        update=False 면 장면을 다시 읽지 않고 직전 render() 때의 장면을 다른 카메라로 한 번 더 그린다
+        (같은 순간을 여러 카메라로 찍을 때 장면을 읽는 시간을 아낀다).
+        """
         if not isinstance(camera, mujoco.MjvCamera):
             cam_id = self.model.camera(camera).id
             camera = mujoco.MjvCamera()
             camera.type = int(mujoco.mjtCamera.mjCAMERA_FIXED)
             camera.fixedcamid = cam_id
-        sync_world_geoms(self.model, data)
-        self._scene.update(data)
+        if update:
+            sync_world_geoms(self.model, data)
+            self._scene.update(data)
         view = renderer.View(scene="main", target="out",
                              camera=mujoco.mjv_camera2GLCamera(self.model, data, camera))
         self._renderer.render([view])

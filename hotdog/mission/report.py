@@ -1,4 +1,4 @@
-"""임무 결과 그림: 층마다 지도 위에 지나간 길, 살필 곳, 불, 사람을 그린다."""
+"""임무 결과: 요약을 글로 적고, 층마다 지도 위에 지나간 길, 살필 곳, 불, 사람을 그린다."""
 
 from __future__ import annotations
 
@@ -70,3 +70,29 @@ def draw_map(runner, floors: list[int] | None = None, columns: int = 2, scale: i
     for i, t in enumerate(tiles):
         out.paste(t, ((i % columns) * (w + 8), (i // columns) * (h + 8)))
     return out
+
+
+def print_summary(s: dict, wall: float) -> None:
+    """MissionRunner.summary() 의 결과를 사람이 읽게 적는다. wall: 실제로 걸린 시간 (초)."""
+    print(f"\n결과: {s['state']}  (모의 시간 {s['time']:.0f} 초 = {s['time'] / 60:.1f} 분, 실제 {wall:.0f} 초, "
+          f"걸은 거리 {s['distance']:.0f} m)")
+    print(f"  불: {s['fires_total']}곳 가운데 {s['fires_found']}곳 발견, {s['fires_out']}곳 꺼짐"
+          f" (포기 {s['fires_gave_up']}, 꺼졌다고 잘못 판단 {s['fires_wrongly_believed_out']},"
+          f" 헛것이나 두 번 센 것 {s['fires_extra']}, 위치 오차 평균 {s['fire_position_error']:.2f} m)")
+    print(f"  사람: {s['people_total']}명 가운데 {s['people_found']}명 발견"
+          f" (헛것이나 두 번 센 것 {s['people_extra']}, 위치 오차 평균 {s['person_position_error']:.2f} m)")
+    print(f"  연기: {s['smokes_total']}곳 가운데 {s['smokes_found']}곳 발견 (두 번 센 것 {s['smokes_extra']})")
+    print(f"  수색을 마친 층 {s['floors_done']}, 건너뛴 살필 곳 {s['viewpoints_skipped']}, 묶여서 물러난 횟수 {s['stuck']}")
+    hit = 100.0 * s["drops_on_fire"] / max(s["drops_fired"], 1)
+    print(f"  물을 쏜 시간 {s['spray_time']:.0f} 초, 물 구슬 {s['drops_fired']}개 가운데 불에 맞은 것 "
+          f"{s['drops_on_fire']}개 ({hit:.0f}%)")
+    print(f"  소화를 시작해서 꺼질 때까지 중앙값 {s['douse_time_median']:.1f} 초 (최대 {s['douse_time_max']:.1f} 초), "
+          f"그동안 쏜 구슬의 {100 * s['douse_hit_ratio']:.0f}% 가 맞음 (가장 낮은 불 {100 * s['douse_hit_ratio_min']:.0f}%)",
+          flush=True)
+
+
+def succeeded(s: dict) -> bool:
+    """임무를 끝까지 마쳤고, 불을 모두 껐고, 사람을 모두 찾았고, 잘못 안 것이 없는가."""
+    return (s["state"] == core.STATES[core.DONE] and s["fires_out"] == s["fires_total"]
+            and s["people_found"] == s["people_total"] and s["fires_wrongly_believed_out"] == 0
+            and s["fires_extra"] == 0 and s["people_extra"] == 0)

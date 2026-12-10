@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotdog 관제</title>
+<link rel="stylesheet" href="hud.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>HOTDOG 관제</h1>
+      <p>소방 사족보행 로봇 · ROS 2</p>
+    </div>
+  </div>
+  <div class="mission">
+    <span id="state" class="state s-off">연결 중</span>
+    <div class="kv"><span>층</span><b id="floor">–</b></div>
+    <div class="kv"><span>모의 시간</span><b id="clock">00:00</b></div>
+    <div class="kv"><span>걸은 거리</span><b id="dist">0 m</b></div>
+    <div class="kv"><span>배속</span><b id="rate">–</b></div>
+  </div>
+  <div class="actions">
+    <span id="link-sim" class="link off">시뮬레이터</span>
+    <span id="link-mission" class="link off">임무 노드</span>
+    <button id="toggle" type="button" disabled>일시정지</button>
+  </div>
+</header>
+
+<main>
+  <section class="card p-map" aria-label="지도">
+    <div class="card-head">
+      <h2>지도</h2>
+      <div id="tabs" class="tabs" role="tablist" aria-label="층"></div>
+      <span class="grow"></span>
+      <label class="check"><input type="checkbox" id="follow" checked> 로봇 따라가기</label>
+      <label class="check"><input type="checkbox" id="lidar" checked> 라이다</label>
+    </div>
+    <div class="map-wrap">
+      <canvas id="map"></canvas>
+      <div id="nomap" class="empty">건물 도면을 기다리는 중</div>
+    </div>
+    <div class="legend">
+      <span><i class="dot fire"></i>불</span>
+      <span><i class="dot out"></i>꺼진 불</span>
+      <span><i class="dot person"></i>사람</span>
+      <span><i class="dot smoke"></i>연기</span>
+      <span><i class="dot vp"></i>살필 곳</span>
+      <span><i class="line path"></i>갈 길</span>
+      <span><i class="line trail"></i>지나온 길</span>
+    </div>
+  </section>
+
+  <section class="card p-sensors" aria-label="센서">
+    <div class="tile"><span>속도 (m/s)</span><b id="s-speed">–</b></div>
+    <div class="tile"><span>회전 (°/s)</span><b id="s-turn">–</b></div>
+    <div class="tile" title="몸통이 좌우 · 앞뒤로 기운 각도"><span>기울기 좌우 · 앞뒤 (°)</span><b id="s-tilt">–</b></div>
+    <div class="tile" title="라이다가 잰 가장 가까운 것까지의 거리"><span>가까운 장애물 (m)</span><b id="s-near">–</b></div>
+    <div class="tile" title="물대포가 향한 각도: 왼쪽이 +, 위쪽이 +"><span>물대포 좌우 · 위 (°) <em id="s-spray" class="badge">물</em></span><b id="s-cannon">–</b></div>
+    <div class="tile"><span>이 층의 살필 곳</span><b id="s-vp">–</b><div class="bar"><i id="s-vpbar"></i></div></div>
+  </section>
+
+  <section class="card p-camera" aria-label="카메라">
+    <div class="card-head">
+      <h2>카메라</h2>
+      <div class="seg" role="tablist" aria-label="카메라 고르기">
+        <button type="button" data-cam="body" class="on">Body</button>
+        <button type="button" data-cam="chase">추적</button>
+      </div>
+      <span class="grow"></span>
+      <label class="check"><input type="checkbox" id="boxes" checked> 감지 상자</label>
+    </div>
+    <div class="view">
+      <img id="cam" alt="로봇 카메라 영상" hidden>
+      <canvas id="overlay"></canvas>
+      <div id="nocam" class="empty">카메라 영상을 기다리는 중</div>
+      <div id="seen" class="seen"></div>
+    </div>
+  </section>
+
+  <section class="card p-alerts" aria-label="알림">
+    <div class="card-head">
+      <h2>알림</h2>
+      <span class="grow"></span>
+      <span id="alert-count" class="muted">0건</span>
+    </div>
+    <ol id="alerts" class="feed"></ol>
+    <div id="noalerts" class="empty small">아직 알림이 없습니다</div>
+  </section>
+
+  <section class="card p-fire" aria-label="화재 현황">
+    <div class="card-head"><h2>화재 현황</h2></div>
+    <div class="stats">
+      <div class="stat fire"><b id="n-fire">0</b><span>불 발견</span></div>
+      <div class="stat ok"><b id="n-out">0</b><span>진화 완료</span></div>
+      <div class="stat person"><b id="n-person">0</b><span>사람 발견</span></div>
+      <div class="stat smoke"><b id="n-smoke">0</b><span>연기</span></div>
+    </div>
+    <div id="target" class="target" hidden>
+      <div class="target-head"><b id="t-name">불</b><span id="t-info"></span></div>
+      <div class="hp"><i id="t-hp"></i></div>
+      <small id="t-note"></small>
+    </div>
+    <h3>층별</h3>
+    <div id="floors" class="floors"></div>
+    <p id="truth" class="truth"></p>
+  </section>
+</main>
+<script src="hud.js"></script>
+</body>
+</html>
