@@ -38,8 +38,10 @@
 - 사실적인 화면: MuJoCo 4 의 Filament PBR 렌더러. 재질마다 금속성 · 거칠기, 코드로 만든 텍스처(타일 · 나무 · 카펫 ·
   콘크리트 · 아스팔트 · 보도블록 · 외벽), 해 질 녘 하늘빛, 방마다 천장등과 그림자, 가로등, 불 켜진 주변 건물 창,
   주변광 차폐 · 블룸 · ACES 톤매핑
-- 강화학습으로 배운 보행 정책: 방향키로 앞뒤 · 옆으로 걷고 제자리에서 돈다 (아래 "보행 강화학습").
-  계단은 아직 학습 중이다. 지금 정책은 학습 지형에서 9 cm 단을 91%, 12 cm 를 44% 오르지만 건물 계단(15 cm)은 못 오른다
+- 강화학습으로 배운 보행 정책: 방향키로 앞뒤 · 옆으로 걷고 제자리에서 돌며, 계단을 오르내린다 (아래 "보행 강화학습").
+  1층에서 10층까지 계단으로 올라갔다가 다시 1층까지 내려온다
+
+![계단 오르기](docs/images/walk_stairs.png)
 
 ## 설치와 실행
 
@@ -64,9 +66,10 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 - `.venv/bin/python scripts/render_preview.py` 창 없이 `docs/images/` 그림을 다시 만든다
 - 걷기 (`policies/walk.npz` 가 있을 때): 방향키 `↑` `↓` 앞뒤, `←` `→` 제자리 회전, `Shift`+`←` `→` 옆걸음.
   누르는 동안만 움직인다. 계단 앞에서 `U` 를 누르면 한 층 올라가고 `D` 는 한 층 내려가는 경로를 따라간다
-  (방향키를 누르면 멈춘다. 계단 정책이 완성되기 전이라 지금은 첫 단 앞에서 멈춘다).
+  (방향키를 누르면 멈춘다).
   `--stand` 정책 없이 서 있기만, `--command 0.5,0,0` 처음부터 이 속도로 걷기
-- `.venv/bin/python scripts/walk_test.py --floors 3` 창 없이 1층에서 4층까지 계단 오르기 시험 (`--down`, `--lobby`, `--video out.mp4`)
+- `.venv/bin/python scripts/walk_test.py --floors 9` 창 없이 1층에서 10층까지 계단 오르기 시험
+  (`--start 10 --down --floors 9` 내려오기, `--lobby` 평지 걷기, `--video out.mp4` 추적 카메라 영상)
 
 텍스처는 처음 실행할 때 `build/textures/` 에 만들어진다 (내려받는 파일 없음).
 
@@ -76,8 +79,12 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 
 ```bash
 uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r requirements-rl.txt   # 약 6 GB
-.venv-rl/bin/python scripts/train_walk.py            # 3000번 갱신, RTX 5060 노트북에서 약 1시간
-.venv-rl/bin/tensorboard --logdir logs/walk          # 진행 상황
+.venv-rl/bin/python scripts/train_walk.py --run logs/walk/stairs --iterations 2000
+        # RTX 5060 노트북에서 약 45분. 중간에 멈추면 같은 명령을 다시 실행해 최근 체크포인트에서 이어 간다
+.venv-rl/bin/tensorboard --logdir logs/walk                                  # 진행 상황
+.venv-rl/bin/python scripts/eval_walk.py logs/walk/stairs/model_2000.pt                  # 단 높이별 성공률 (학습 중에도 가능)
+.venv-rl/bin/python scripts/train_walk.py --check logs/walk/stairs/model_2000.pt        # 내보낸 정책이 학습 쪽과 같은 행동을 내는지
+.venv-rl/bin/python scripts/train_walk.py --export logs/walk/stairs/model_2000.pt       # policies/walk.npz 로 내보내기
 ```
 
 - 시뮬레이터: [MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp) (GPU) 로 Go2 4096대를 한꺼번에 돌리고,
@@ -85,27 +92,39 @@ uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r
   Playground 에 사족보행 환경이 없어 환경(`hotdog/rl/env.py`)은 직접 썼다.
 - 로봇은 건물 장면과 같다 (Go2 + 물탱크 + 물대포 + 센서). 보이기만 하는 메시를 빼고 로봇끼리 충돌을 끈 것만 다르다.
 - 지형 (`hotdog/rl/terrain.py`): 평지 · 울퉁불퉁한 바닥 · 오르는 계단 · 내려가는 계단을 10단계 난이도로 깐 높이맵.
-  계단 단 높이 4~18 cm, 디딤판 26~34 cm (건물 계단은 15 cm, 28 cm). 멀리 걸어가면 어려운 칸으로, 넘어지면 쉬운 칸으로 옮긴다.
-- 정책 입력: IMU 자이로와 자세, 속도 명령, 관절 각도와 속도, 직전 출력, 몸 주변 15 x 9 점의 바닥 높이
+  계단 단 높이 4~18 cm, 디딤판 26~34 cm (건물 계단은 15 cm, 28 cm). 명령대로라면 갔어야 할 거리의 80% 를 가면
+  어려운 칸으로, 절반도 못 가면 쉬운 칸으로 옮긴다.
+- 정책 입력 (183개): 몸통 속도, IMU 자이로와 자세, 속도 명령, 관절 각도와 속도, 직전 출력, 몸 주변 15 x 9 점의 바닥 높이
   (건물에서는 아래로 쏜 광선으로 잰다). 출력: 12개 관절 목표 각도 (50 Hz), PD(kp 50, kd 0.5)로 토크를 낸다.
+- 보상은 두 묶음 중에서 고른다 (`--preset`). `legged` 는 [legged_gym](https://github.com/leggedrobotics/legged_gym) 과
+  Isaac Lab 의 Go2 험지 과제 방식이고 (속도 추종, 발 체공 시간, 토크 · 가속도 벌점, 몸통이 닿으면 넘어짐),
+  `mjlab` 은 [mjlab](https://github.com/mujocolab/mjlab) 의 Go1 험지 과제 방식이다 (발을 10 cm 들게 하는 보상, 지형 기울기에
+  맞춘 자세 보상, 허벅지가 닿으면 넘어짐). 같은 조건에서 나란히 돌렸을 때 `legged` 가 더 빨리 배워 이쪽을 썼다.
+  어느 쪽이든 걸음마다의 보상 합은 0 아래로 내려가지 않게 자른다 (음수가 되면 일찍 넘어지는 쪽으로 배운다).
 - 견고함을 위해 바닥 마찰, PD 이득, 몸통 무게(물탱크 물 양), 관측 잡음을 무작위로 바꾸고 가끔 옆에서 민다.
-- 학습이 끝나면 `policies/walk.npz` 로 내보낸다. 다른 체크포인트는 `scripts/train_walk.py --export logs/walk/<run>/model_N.pt`.
-  정책 파일에는 학습 때의 기본 자세도 들어 있다.
+- 정책 파일(`policies/walk.npz`)에는 가중치와 함께 학습 때의 기본 자세, 행동 크기, PD 이득, 제어 주기가 들어 있어
+  건물 쪽 실행기(`hotdog/control/walk.py`)가 같은 값을 쓴다. 정책 출력이 깨지면 직전 목표 자세를 유지한다.
 
-지금까지의 결과 (RTX 5060 노트북, 갱신 한 번에 약 1.3 초, 초당 약 7만 8천 스텝):
+결과 (지금 들어 있는 정책: `legged` 묶음, 2000번 갱신. 갱신 한 번에 약 1.3 초, 초당 약 7만 5천 스텝):
 
 | 시험 | 결과 |
 |---|---|
+| 건물 계단 1층 → 10층 (단 높이 15 cm, 층마다 8단 x 2 + 계단참) | 9개 층 모두 도착, 층마다 20~24초 |
+| 건물 계단 10층 → 1층 | 9개 층 모두 도착, 층마다 22~25초 |
 | 건물 로비, 앞 0.8 m/s 4초 | 3.0 m 전진 |
-| 건물 로비, 뒤 0.5 m/s 3초 / 옆 0.4 m/s 3초 / 회전 1 rad/s 3초 | 1.3 m / 1.1 m / 159도 |
-| 학습 지형 오르는 계단 9 cm · 12 cm · 15 cm · 18 cm (512대, 12초) | 91% · 44% · 1% · 0% |
-| 학습 지형 내려가는 계단 9 cm · 12 cm · 15 cm · 18 cm | 99% · 98% · 80% · 27% |
-| 건물 계단 (15 cm) 오르기 / 내리기 | 실패 (첫 단 앞에서 멈춤) |
+| 건물 로비, 뒤 0.5 m/s 3초 / 옆 0.4 m/s 3초 / 회전 1 rad/s 3초 | 1.0 m / 0.9 m / 149도 |
+| 학습 지형 오르는 계단 12 cm · 15 cm · 16 cm · 18 cm (128대씩, 0.6 m/s 명령, 12초 안에 끝까지) | 88% · 74% · 51% · 20% |
+| 학습 지형 내려가는 계단 12 cm · 15 cm · 16 cm · 18 cm | 100% · 98% · 95% · 89% |
+| 학습 쪽 정책과 내보낸 정책의 행동 차이 | 최대 7e-7 |
 
-15 cm 에서 멈추는 까닭으로 본 것: 처음 기본 자세(허벅지 0.9, 종아리 -1.8)는 몸이 낮아 몸통 앞 아래의 머리 충돌 구가
-15 cm 단 모서리와 1 cm 남짓밖에 떨어지지 않는다. 학습에서 머리가 닿으면 넘어진 것으로 끝냈더니 계단 앞에서 얼어붙는
-정책이 되었다. 그래서 기본 자세를 Isaac Lab Go2 값(허벅지 0.8/1.0, 종아리 -1.5)으로 높이고, 머리 접촉은 벌점으로 바꾸고,
-오르는 계단 칸을 늘렸다. 이 설정으로 다시 학습하던 중 870번째 갱신에서 GPU 오류(CUDA error 719)로 멈췄고, 아직 다시 돌리지 않았다.
+계단이 되기까지 바꾼 것 (처음 정책은 3750번을 갱신하고도 15 cm 오르기가 1% 였고 건물 계단 첫 단 앞에서 멈췄다):
+
+1. 정책이 몸통 속도를 보게 했다. 이것이 가장 컸다. 속도를 못 보면 계단에 걸려 멈춘 것과 걷고 있는 것을 구별하지 못한다.
+   1000번 갱신 만에 15 cm 오르기가 36% 가 되었다. 실제 로봇이라면 상태 추정기가 줄 값이고, 여기서는 시뮬레이터 값을 쓴다.
+2. 기본 자세를 높였다 (허벅지 0.9 → 0.8/1.0, 종아리 -1.8 → -1.5). 낮은 자세에서는 몸통 앞 아래의 머리 충돌 구가
+   15 cm 단 모서리와 1 cm 남짓밖에 떨어지지 않았다.
+3. 머리가 계단 모서리에 닿는 것을 넘어짐이 아니라 벌점으로 바꿨다 (닿으면 끝내던 때는 계단 앞에서 얼어붙었다).
+4. 난이도를 "명령대로라면 갔어야 할 거리" 에 견준 이동 거리로 조절하고, 오르는 계단 칸을 늘렸다.
 
 ## 구성
 
@@ -127,14 +146,14 @@ uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r
 | `hotdog/control/route.py` | 계단 오르내리기 경로와 경로 따라가기 |
 | `hotdog/rl/` | 보행 학습: 학습용 모델(`model.py`), 높이맵 지형(`terrain.py`), GPU 병렬 환경(`env.py`) |
 | `policies/walk.npz` | 학습한 보행 정책 (관측 정규화 + MLP 가중치) |
-| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 보행 시험(`walk_test.py`) |
+| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 단 높이별 평가(`eval_walk.py`), 건물 보행 시험(`walk_test.py`) |
 
 ## 로드맵
 
 | 단계 | 내용 | 언어 | 상태 |
 |---|---|---|---|
 | 0 | 건물 + 소품 + 로봇(센서 포함) 스캐폴드, 뷰어 | Python | 완료 |
-| 1 | 보행 RL: 평지 → 계단 (MuJoCo Warp + rsl_rl, GPU 학습), 정책을 이 장면에서 실행 | Python | 진행 중 (평지 완료, 계단 학습 중) |
+| 1 | 보행 RL: 평지 → 계단 (MuJoCo Warp + rsl_rl, GPU 학습), 정책을 이 장면에서 실행 | Python | 완료 |
 | 2 | 층별 순찰 경로와 임무 상태기계 (수색 → 접근 → 소화 → 다음 층) | C++ | 예정 |
 | 3 | 카메라 인식: 불 · 연기 · 사람 (세그멘테이션 정답 → 필요하면 YOLO 학습) | Python | 예정 |
 | 4 | 소화: 노즐에서 물 구슬 발사, 맞으면 불 HP 감소 · 불꽃 축소 | C++ | 예정 |
@@ -155,4 +174,7 @@ RL 학습과 정책 추론, 카메라 인식, 웹 HUD. Python 이 만든 장면�
   멈춰 있는 상자는 잠재운다(MuJoCo 의 sleep 옵션). 움직이지 않는 소품은 따로 body 를 만들지 않고 world 에 붙인다.
   물리는 실시간의 약 30배로 돈다.
 - Filament 렌더러는 실행 중 도형 크기 변화를 반영하지 않는다 (위치 · 색 · 빛 세기는 반영). 불이 꺼지는 표현은 이 제약 안에서 만든다.
+- 보행 정책은 몸통 속도를 시뮬레이터에서 바로 읽는다. 실제 로봇에 옮기려면 같은 값을 내는 상태 추정기가 필요하다.
+  발밑 높이도 광선으로 잰 정확한 값이다. 학습 지형의 계단은 높이맵이라 단의 수직면이 5 cm 폭의 가파른 경사로 표현된다.
+  계단 오르내리기는 정해 둔 경로 점을 따라가는 방식이고, 정책은 단 높이 18 cm 까지만 학습했다.
 - Go2 모델은 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) (BSD-3-Clause) 것을 그대로 쓰며 저장소에 넣지 않는다.

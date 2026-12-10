@@ -37,7 +37,13 @@ class WalkPolicy:
         self.scan_x, self.scan_y = z["scan_x"], z["scan_y"]
         # 정책마다 학습 때의 기본 자세를 함께 저장한다 (없으면 지금 로봇의 기본 자세)
         self.default_leg = z["default_leg"] if "default_leg" in z else HOME_LEG_QPOS.astype(float)
+        # PD 이득과 제어 주기도 학습 때 값을 따른다 (학습과 실행이 같은 값을 쓰도록 정책 파일에 넣어 둔다)
+        self.kp = float(z["kp"]) if "kp" in z else KP
+        self.kd = float(z["kd"]) if "kd" in z else KD
+        self.control_dt = float(z["control_dt"]) if "control_dt" in z else CONTROL_DT
         self.num_obs = self.layers[0][0].shape[1]
+        # 관측에 몸통 속도(3)가 들어가는 정책인가 (자이로 3 + 중력 3 + 명령 3 + 관절 36 + 스캔 = 45 + 스캔)
+        self.lin_vel = self.num_obs == 48 + len(self.scan_x) * len(self.scan_y)
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
         x = (obs - self.mean) / (self.std + self.eps)
@@ -96,18 +102,23 @@ class WalkController:
         dq = data.qpos[r.leg_qadr] - self.default
         dqd = data.qvel[r.leg_vadr]
         self.scan = self.height_scan(data)
-        return np.concatenate([imu.gyro * 0.25, grav, self.command * CMD_SCALE, dq, dqd * 0.05,
-                               self.action, self.scan])
+        obs = [imu.gyro * 0.25, grav, self.command * CMD_SCALE, dq, dqd * 0.05, self.action, self.scan]
+        if self.policy.lin_vel:
+            # 몸 좌표의 몸통 속도. 실제 로봇이라면 상태 추정기가 주는 값이고 여기서는 시뮬레이터 값을 쓴다
+            obs.insert(0, (rot.T @ data.qvel[r.base_vadr:r.base_vadr + 3]) * 2.0)
+        return np.concatenate(obs)
 
     def step(self, data: mujoco.MjData, cannon_pan: float = 0.0, cannon_tilt: float = 0.0):
         r = self.robot
         if data.time >= self.next_control - 1e-9:
-            if self.next_control < 0 or data.time - self.next_control > CONTROL_DT:
+            if self.next_control < 0 or data.time - self.next_control > self.policy.control_dt:
                 self.next_control = data.time               # 처음이거나 시간이 건너뛰었으면 다시 맞춘다
-            self.next_control += CONTROL_DT
-            self.action = np.clip(self.policy(self.observation(data)), -10, 10)
-            self.target = self.default + self.policy.action_scale * self.action
+            self.next_control += self.policy.control_dt
+            action = self.policy(self.observation(data))
+            if np.all(np.isfinite(action)):                 # 값이 깨졌으면 직전 목표 자세를 그대로 유지한다
+                self.action = np.clip(action, -10, 10)
+                self.target = self.default + self.policy.action_scale * self.action
         q, qd = data.qpos[r.leg_qadr], data.qvel[r.leg_vadr]
-        tau = KP * (self.target - q) - KD * qd
+        tau = self.policy.kp * (self.target - q) - self.policy.kd * qd
         data.ctrl[r.leg_act] = np.clip(tau, self.lo, self.hi)
         data.ctrl[r.cannon_act] = [cannon_pan, cannon_tilt]
