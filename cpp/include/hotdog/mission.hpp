@@ -81,6 +81,7 @@ struct Object {
   // 아래는 안에서만 쓴다
   int hits = 0, reseen = 0, tries = 0, keepout = -1;
   Vec2 keepout_pos;
+  double keepout_size = 0.0;
 };
 
 struct Event {

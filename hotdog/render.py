@@ -51,6 +51,44 @@ class FilamentRenderer:
         self._ctx = None
 
 
+class SegmentationRenderer:
+    """픽셀마다 어떤 geom 이 찍혔는지 그린다 (세그멘테이션). 반투명한 것도 불투명하게 그려진다.
+
+    FilamentRenderer 와 따로 둔다. 한 장면에서 그리는 방식을 바꾸면 재질을 모두 다시 만드느라 한 번에 0.2초쯤 걸리기
+    때문이다 (컬러와 번갈아 그리면 매번 그렇다). 방식을 고정해 두면 640x360 한 장에 5 ms 쯤이다.
+    """
+
+    def __init__(self, model: mujoco.MjModel, width: int = 640, height: int = 360):
+        self.model, self.width, self.height = model, width, height
+        self._ctx = mjrf.Context(mjrf.ContextConfig())
+        self._renderer = renderer.Renderer(self._ctx)
+        self._scene = model_scene.ModelScene(self._ctx, model, self._renderer.scene("main"))
+        self._pixels = np.empty((height, width, 4), dtype=np.uint8)
+        self._renderer.target("out", self._pixels, mjrf.PixelFormat.PIXEL_FORMAT_RGBA8)
+        self._camera = mujoco.MjvCamera()
+        self._camera.type = int(mujoco.mjtCamera.mjCAMERA_FIXED)
+
+    def render(self, data: mujoco.MjData, camera: str | int) -> np.ndarray:
+        """모델 카메라에서 본 (H, W) int32 geom 번호. geom 이 아닌 것이 찍혔거나 아무것도 없으면 -1."""
+        self._camera.fixedcamid = self.model.camera(camera).id
+        sync_world_geoms(self.model, data)
+        self._scene.update(data)
+        view = renderer.View(scene="main", target="out",
+                             camera=mujoco.mjv_camera2GLCamera(self.model, data, self._camera),
+                             draw_mode=mjrf.DrawMode.DRAW_MODE_SEGMENTATION_BY_ID,
+                             post_processing=False, reflections=False, shadows=False, skybox=False, haze=False)
+        self._renderer.render([view])
+        px = self._pixels.astype(np.int32)
+        ids = px[..., 0] + (px[..., 1] << 8) + (px[..., 2] << 16) - 1          # 색 = geom 번호 + 1
+        ids[ids >= self.model.ngeom] = -1
+        return ids
+
+    def close(self):
+        self._scene = None
+        self._renderer = None
+        self._ctx = None
+
+
 class LampShadows:
     """천장등 그림자를 보는 곳 가까이에만 준다.
 
@@ -88,7 +126,8 @@ def free_camera(lookat, distance: float, azimuth: float, elevation: float) -> mu
 class ChaseVideo:
     """추적 카메라 영상을 mp4 로 저장한다 (ffmpeg 필요). 물리 스텝마다 maybe_frame(data) 를 부른다.
 
-    speed 가 4 면 모의 시간 4 초가 영상 1 초가 된다 (빨리 감기).
+    speed 가 1 이면 실제 속도다. 4 면 모의 시간 4 초가 영상 1 초가 되고(빨리 감기), 헷갈리지 않게 화면 구석에
+    "x4" 라고 적는다.
     """
 
     def __init__(self, scene, path: Path | str, width: int = 960, height: int = 540, fps: int = 30,
@@ -107,7 +146,18 @@ class ChaseVideo:
             return
         self.next_t += self.speed / self.fps
         self.scene.chase.update(data)
-        self.proc.stdin.write(self.renderer.render(data, self.camera).tobytes())
+        frame = self.renderer.render(data, self.camera)
+        if abs(self.speed - 1.0) > 1e-6:
+            from PIL import Image, ImageDraw
+
+            im = Image.fromarray(frame)
+            dr = ImageDraw.Draw(im)
+            text = f"x{self.speed:g} speed"
+            w = dr.textlength(text) + 12
+            dr.rectangle([im.width - w - 8, 8, im.width - 8, 26], fill=(0, 0, 0))
+            dr.text((im.width - w - 2, 11), text, fill=(255, 255, 255))
+            frame = np.asarray(im)
+        self.proc.stdin.write(frame.tobytes())
 
     def close(self):
         self.proc.stdin.close()
