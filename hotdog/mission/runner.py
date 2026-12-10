@@ -1,0 +1,193 @@
+"""임무 실행기: 시뮬레이션(MuJoCo, 파이썬)과 임무 상태기계(C++)를 잇는다.
+
+매 제어 틱(50 Hz)마다 로봇의 자세와 인식 결과를 C++ Mission 에 넣고, 나온 속도 명령을 보행 정책에,
+물대포 명령을 포신 관절에 준다. 창 없는 실행(scripts/mission.py)과 뷰어(scripts/view.py)가 같이 쓴다.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import mujoco
+import numpy as np
+
+from ..control.route import stair_points
+from ..control.walk import WalkController
+from ..nav.gridmap import FloorGrid, build_grids
+from ..perception.truth import TruthDetector
+from ..scene import Scene, spawn_points
+from ..world.firefield import FireField
+from ..world.hazards import HazardAnimator
+from . import core
+from .spray import DirectSpray
+from .viewpoints import floor_viewpoints
+
+TICK = 0.02              # 임무 상태기계와 보행 정책의 주기 (s)
+DETECT_DT = 0.2          # 인식 주기 (s)
+TRACK_DT = 0.25          # 지나간 길을 적어 두는 주기 (s)
+
+
+def yaw_of(quat) -> float:
+    w, x, y, z = quat
+    return float(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+
+
+@dataclass
+class Track:
+    """지나간 길 (그림과 통계용)."""
+    t: list = field(default_factory=list)
+    xy: list = field(default_factory=list)
+    floor: list = field(default_factory=list)
+    state: list = field(default_factory=list)
+
+
+class MissionRunner:
+    def __init__(self, scene: Scene, controller: WalkController | None = None,
+                 animator: HazardAnimator | None = None, top_floor: int | None = None, return_home: bool = True,
+                 walk_speed: float | None = None, verbose: bool = True):
+        self.scene, self.verbose = scene, verbose
+        m, d, cfg = scene.model, scene.data, scene.cfg
+        self.ctl = controller or WalkController(scene.robot)
+        self.animator = animator or HazardAnimator(m, scene.scenario)
+        self.fires = FireField(scene.scenario, self.animator)
+        self.detector = TruthDetector(scene, self.fires)
+        self.spray = DirectSpray(scene, self.fires)
+        self.base = m.body(scene.robot.base_body).id
+
+        config = core.default_config()
+        config.floors = cfg.floors
+        config.top_floor = min(top_floor or cfg.floors, cfg.floors)
+        config.return_home = int(return_home)
+        if walk_speed:
+            config.walk_speed = walk_speed
+        self.core = core.MissionCore(config)
+        mujoco.mj_forward(m, d)
+        self.grids: dict[int, FloorGrid] = build_grids(m, d, cfg)
+        for floor, g in self.grids.items():
+            self.core.set_floor_map(floor, g.occ, g.high, g.res, g.x0, g.y0)
+            self.core.set_viewpoints(floor, floor_viewpoints(cfg, floor))
+        p = stair_points(cfg)
+        self.core.set_stairs(p["a_foot"], p["a_top"], p["b_top"], p["b_foot"])
+        home = spawn_points(cfg)["entrance"]
+        self.core.set_home(home.x, home.y)
+
+        self.out = core.Output()
+        self.events: list[core.Event] = []
+        self.track = Track()
+        self.started = False
+        self.next_tick = self.next_detect = self.next_track = 0.0
+        self.pan = self.tilt = 0.0
+
+    # --- 상태 ---------------------------------------------------------------
+    @property
+    def state(self) -> int:
+        return int(self.out.state)
+
+    @property
+    def floor(self) -> int:
+        return int(self.out.floor)
+
+    @property
+    def finished(self) -> bool:
+        return self.started and self.state in (core.DONE, core.FAILED)
+
+    def pose(self):
+        r, d = self.scene.robot, self.scene.data
+        pos = d.qpos[r.base_qadr:r.base_qadr + 3]
+        return float(pos[0]), float(pos[1]), float(pos[2]), yaw_of(d.qpos[r.base_qadr + 3:r.base_qadr + 7])
+
+    def true_floor(self) -> int:
+        cfg = self.scene.cfg
+        z = self.scene.robot.base_pos(self.scene.data)[2]
+        return int(np.clip(round((z - 0.3) / cfg.floor_height) + 1, 1, cfg.floors))
+
+    # --- 진행 ---------------------------------------------------------------
+    def start(self):
+        d = self.scene.data
+        x, y, _, _ = self.pose()
+        self.core.start(self.true_floor(), x, y, d.time)
+        self.started = True
+        self.next_tick = self.next_detect = self.next_track = d.time
+        self._drain_events()
+
+    def set_paused(self, paused: bool):
+        self.core.set_paused(paused)
+
+    def _drain_events(self):
+        for e in self.core.events():
+            self.events.append(e)
+            if self.verbose:
+                where = f"({e.x:5.1f}, {e.y:5.1f})"
+                extra = f" #{e.id}" if e.type in (core.EV_FIRE, core.EV_SMOKE, core.EV_PERSON, core.EV_EXT_START,
+                                                   core.EV_FIRE_OUT, core.EV_GIVE_UP, core.EV_REIGNITE) else ""
+                print(f"[{e.time:7.1f} s] {e.floor:2d}층  {e.text}{extra}  {where}", flush=True)
+
+    def tick(self):
+        """제어 틱 하나: 인식 → 임무 상태기계 → 보행 · 물대포 명령."""
+        d = self.scene.data
+        x, y, z, yaw = self.pose()
+        dets = None
+        if d.time >= self.next_detect - 1e-9:
+            self.next_detect += DETECT_DT
+            if d.time > self.next_detect:
+                self.next_detect = d.time + DETECT_DT
+            dets = self.detector.detect(d)
+        self.out = self.core.step(d.time, x, y, z, yaw, float(d.xmat[self.base][8]), dets)
+        o = self.out
+        self.ctl.command[:] = (o.vx, o.vy, o.wz)
+        self.pan, self.tilt = o.pan, o.tilt
+        if o.spray:
+            self.spray.apply(d, TICK)
+        self._drain_events()
+        if d.time >= self.next_track - 1e-9:
+            self.next_track += TRACK_DT
+            self.track.t.append(d.time)
+            self.track.xy.append((x, y))
+            self.track.floor.append(self.true_floor())
+            self.track.state.append(self.state)
+
+    def step(self):
+        """물리 스텝 하나 (필요하면 그 전에 제어 틱)."""
+        m, d = self.scene.model, self.scene.data
+        if self.started and not self.finished and d.time >= self.next_tick - 1e-9:
+            self.next_tick += TICK
+            if d.time > self.next_tick:
+                self.next_tick = d.time + TICK
+            self.tick()
+        elif self.finished:
+            self.ctl.command[:] = 0.0
+        self.ctl.step(d, self.pan, self.tilt)
+        mujoco.mj_step(m, d)
+
+    # --- 결과 ---------------------------------------------------------------
+    def summary(self) -> dict:
+        """임무가 안다고 믿는 것과 시뮬레이션의 참값을 견준 결과."""
+        sc = self.scene.scenario
+        top = int(self.core.config.top_floor)
+        objs = self.core.objects()
+        fires = [o for o in objs if o.kind == core.FIRE]
+        people = [o for o in objs if o.kind == core.PERSON]
+        true_fires = [f for f in sc.fires if f.floor <= top]
+        true_people = [p for p in sc.people if p.floor <= top]
+        out_true = [f for f in true_fires if not self.fires.burning(f.name)]
+        believed_out = [o for o in fires if o.status == core.EXTINGUISHED]
+        # 꺼졌다고 믿는데 실제로는 타고 있는 불
+        wrong = 0
+        for o in believed_out:
+            near = min(true_fires, key=lambda f: (f.floor != o.floor, math.hypot(f.x - o.x, f.y - o.y)), default=None)
+            if near is not None and self.fires.burning(near.name):
+                wrong += 1
+        count = lambda t: sum(1 for e in self.events if e.type == t)
+        return {
+            "state": core.STATES[self.state], "time": float(self.scene.data.time), "floor": self.floor,
+            "fires_total": len(true_fires), "fires_found": len(fires), "fires_out": len(out_true),
+            "fires_believed_out": len(believed_out), "fires_wrongly_believed_out": wrong,
+            "fires_gave_up": sum(1 for o in fires if o.status == core.GAVE_UP),
+            "people_total": len(true_people), "people_found": len(people),
+            "viewpoints_skipped": count(core.EV_SKIP), "stuck": count(core.EV_STUCK),
+            "floors_done": count(core.EV_FLOOR_DONE),
+            "distance": float(sum(math.hypot(b[0] - a[0], b[1] - a[1])
+                                  for a, b in zip(self.track.xy, self.track.xy[1:]))),
+            "spray_time": self.spray.sprayed, "spray_on_target": self.spray.on_target,
+        }

@@ -12,7 +12,6 @@
 
 import argparse
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -24,37 +23,13 @@ import numpy as np
 
 from hotdog.control.route import RouteFollower, stair_route
 from hotdog.control.walk import DEFAULT_POLICY, WalkController, WalkPolicy
+from hotdog.render import ChaseVideo
 from hotdog.scene import make_scene
 
 
 def yaw_of(q):
     w, x, y, z = q
     return float(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
-
-
-class Video:
-    def __init__(self, scene, path: Path, width=960, height=540, fps=30):
-        from hotdog.render import FilamentRenderer
-
-        self.scene, self.fps = scene, fps
-        self.renderer = FilamentRenderer(scene.model, width, height)
-        self.proc = subprocess.Popen(
-            ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
-             "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", str(path)],
-            stdin=subprocess.PIPE)
-        self.next_t = 0.0
-
-    def maybe_frame(self, data):
-        if data.time + 1e-9 < self.next_t:
-            return
-        self.next_t += 1.0 / self.fps
-        self.scene.chase.update(data)
-        self.proc.stdin.write(self.renderer.render(data, self.scene.chase.name).tobytes())
-
-    def close(self):
-        self.proc.stdin.close()
-        self.proc.wait()
-        self.renderer.close()
 
 
 def main():
@@ -74,7 +49,7 @@ def main():
     scene = make_scene(hazards=not args.no_hazards, classic=args.video is None, lamp_shadows=False, spawn=spawn)
     m, d, robot, cfg = scene.model, scene.data, scene.robot, scene.cfg
     ctl = WalkController(robot, WalkPolicy(args.policy))
-    video = Video(scene, args.video) if args.video else None
+    video = ChaseVideo(scene, args.video) if args.video else None
     q = robot.base_qadr
     up_body = m.body("go2/base").id
 
