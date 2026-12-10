@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+third_party/
+.env
+.env.*
+!.env.example
+*.egg-info/
+build/
+dist/
+logs/
+checkpoints/
+*.mp4
+MUJOCO_LOG.TXT

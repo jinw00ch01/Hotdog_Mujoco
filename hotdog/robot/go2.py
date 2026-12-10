@@ -1,0 +1,114 @@
+"""Unitree Go2 (MuJoCo Menagerie) + 물대포 마운트 + 전방 카메라."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+LEG_JOINTS = [f"{leg}_{part}_joint" for leg in ("FL", "FR", "RL", "RR")
+              for part in ("hip", "thigh", "calf")]
+LEG_ACTUATORS = [f"{leg}_{part}" for leg in ("FL", "FR", "RL", "RR")
+                 for part in ("hip", "thigh", "calf")]
+HOME_LEG_QPOS = np.array([0.0, 0.9, -1.8] * 4)
+HOME_BASE_HEIGHT = 0.27
+
+
+def find_go2_dir() -> Path:
+    """Go2 모델 폴더: $HOTDOG_GO2_DIR → third_party/ → ~/mujoco_menagerie 순서로 찾는다."""
+    candidates = []
+    if os.environ.get("HOTDOG_GO2_DIR"):
+        candidates.append(Path(os.environ["HOTDOG_GO2_DIR"]))
+    candidates += [
+        REPO_ROOT / "third_party" / "mujoco_menagerie" / "unitree_go2",
+        Path.home() / "mujoco_menagerie" / "unitree_go2",
+    ]
+    for c in candidates:
+        if (c / "go2.xml").exists():
+            return c
+    raise FileNotFoundError(
+        "Unitree Go2 모델을 찾지 못했습니다. scripts/fetch_go2.sh 를 실행하거나 "
+        "HOTDOG_GO2_DIR 로 mujoco_menagerie/unitree_go2 경로를 지정하세요."
+    )
+
+
+def _look_forward_quat(pitch_down: float = 0.0) -> np.ndarray:
+    """몸통 +x 를 바라보는 카메라 자세 (MuJoCo 카메라는 자기 -z 를 본다)."""
+    c, s = np.cos(pitch_down), np.sin(pitch_down)
+    rot = np.array([[0, s, -c], [-1, 0, 0], [0, c, s]], dtype=float)   # 열 = 카메라 x, y, z 축
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, rot.flatten())
+    return quat
+
+
+def go2_spec() -> mujoco.MjSpec:
+    """Go2 에 물대포(팬 · 틸트)와 전방 카메라를 단 MjSpec."""
+    spec = mujoco.MjSpec.from_file(str(find_go2_dir() / "go2.xml"))
+    for key in list(spec.keys):          # 관절이 늘어나므로 원래 키프레임은 쓸 수 없다
+        spec.delete(key)
+
+    base = spec.body("base")
+    no_collide = dict(contype=0, conaffinity=0, group=2)
+
+    # 전방 카메라 (+x 를 바라봄, 살짝 아래로)
+    base.add_camera(name="front_cam", pos=[0.36, 0.0, 0.06], fovy=75,
+                    quat=_look_forward_quat(pitch_down=0.17))
+
+    # 물탱크 + 팬/틸트 포탑
+    base.add_geom(name="water_tank", type=mujoco.mjtGeom.mjGEOM_BOX, pos=[-0.08, 0, 0.085],
+                  size=[0.11, 0.07, 0.03], rgba=[0.75, 0.1, 0.1, 1], mass=1.0, **no_collide)
+    pan = base.add_body(name="cannon_pan", pos=[0.12, 0.0, 0.07])
+    pan.add_joint(name="cannon_pan_joint", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[0, 0, 1],
+                  range=[-2.6, 2.6], damping=0.5, armature=0.005, frictionloss=0.0)
+    pan.add_geom(name="cannon_pan_geom", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                 pos=[0, 0, 0.02], size=[0.035, 0.02, 0], rgba=[0.2, 0.2, 0.22, 1],
+                 mass=0.25, **no_collide)
+    tilt = pan.add_body(name="cannon_tilt", pos=[0.0, 0.0, 0.055])
+    tilt.add_joint(name="cannon_tilt_joint", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[0, 1, 0],
+                   range=[-1.0, 0.5], damping=0.5, armature=0.005, frictionloss=0.0)
+    tilt.add_geom(name="cannon_barrel", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                  fromto=[-0.03, 0, 0, 0.16, 0, 0], size=[0.018, 0, 0],
+                  rgba=[0.85, 0.15, 0.1, 1], mass=0.2, **no_collide)
+    tilt.add_site(name="nozzle", pos=[0.17, 0, 0], size=[0.012, 0.012, 0.012], rgba=[0.2, 0.6, 1, 1])
+
+    for joint in ("cannon_pan_joint", "cannon_tilt_joint"):
+        act = spec.add_actuator(name=joint.removesuffix("_joint"), target=joint,
+                                trntype=mujoco.mjtTrn.mjTRN_JOINT)
+        act.set_to_position(kp=20.0, kv=1.0)
+        act.forcerange = [-5, 5]
+    return spec
+
+
+class Go2:
+    """컴파일된 모델에서 Go2 관련 인덱스를 찾아 두는 얇은 래퍼."""
+
+    def __init__(self, model: mujoco.MjModel, prefix: str = ""):
+        self.model = model
+        self.prefix = prefix
+        self.front_cam = prefix + "front_cam"
+        self.nozzle_site = model.site(prefix + "nozzle").id
+        self.base_qadr = model.joint(model.body(prefix + "base").jntadr[0]).qposadr[0]
+        self.base_vadr = model.joint(model.body(prefix + "base").jntadr[0]).dofadr[0]
+        self.leg_qadr = np.array([model.joint(prefix + j).qposadr[0] for j in LEG_JOINTS])
+        self.leg_vadr = np.array([model.joint(prefix + j).dofadr[0] for j in LEG_JOINTS])
+        self.leg_act = np.array([model.actuator(prefix + a).id for a in LEG_ACTUATORS])
+        self.cannon_act = np.array([model.actuator(prefix + a).id
+                                    for a in ("cannon_pan", "cannon_tilt")])
+
+    def reset(self, data: mujoco.MjData, xy=(0.0, 0.0), floor_z=0.0, yaw=0.0):
+        """홈 자세로 (x, y, 바닥 높이, 방향)에 놓는다."""
+        a = self.base_qadr
+        data.qpos[a:a + 3] = [xy[0], xy[1], floor_z + HOME_BASE_HEIGHT + 0.03]
+        data.qpos[a + 3:a + 7] = [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
+        data.qpos[self.leg_qadr] = HOME_LEG_QPOS
+        data.qvel[self.base_vadr:self.base_vadr + 6] = 0
+        data.qvel[self.leg_vadr] = 0
+        data.ctrl[:] = 0
+        mujoco.mj_forward(self.model, data)
+
+    def base_pos(self, data: mujoco.MjData) -> np.ndarray:
+        return data.qpos[self.base_qadr:self.base_qadr + 3].copy()
