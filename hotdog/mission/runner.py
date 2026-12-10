@@ -267,6 +267,7 @@ class MissionRunner:
             "person_position_error": float(np.mean(person_err)) if person_err else 0.0,
             "detector": type(self.detector).__name__, "detector_frames": int(getattr(self.detector, "frames", 0)),
             "viewpoints_skipped": count(core.EV_SKIP), "stuck": count(core.EV_STUCK),
+            "stairs_stalls": count(core.EV_STAIRS_STALL),
             "floors_done": count(core.EV_FLOOR_DONE),
             "distance": float(sum(math.hypot(b[0] - a[0], b[1] - a[1])
                                   for a, b in zip(self.track.xy, self.track.xy[1:]))),

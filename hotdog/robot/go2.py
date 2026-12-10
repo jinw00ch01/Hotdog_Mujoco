@@ -21,6 +21,10 @@ LEG_ACTUATORS = [f"{leg}_{part}" for leg in ("FL", "FR", "RL", "RR")
 HOME_LEG_QPOS = np.array([0.1, 0.8, -1.5, -0.1, 0.8, -1.5, 0.1, 1.0, -1.5, -0.1, 1.0, -1.5])
 HOME_BASE_HEIGHT = 0.29
 
+# 몸통에 얹은 것들 (몸통 좌표). 무게는 go2_spec 이 몸통의 관성에 합친다.
+TANK_MASS, TANK_POS, TANK_SIZE = 1.0, (-0.08, 0.0, 0.085), (0.11, 0.07, 0.03)        # 물탱크: 상자 (반 크기)
+LIDAR_MASS, LIDAR_POS, LIDAR_RADIUS, LIDAR_HALF_HEIGHT = 0.3, (-0.1, 0.0, 0.145), 0.045, 0.03
+
 
 def find_go2_dir() -> Path:
     """Go2 모델 폴더: $HOTDOG_GO2_DIR → third_party/ → ~/mujoco_menagerie 순서로 찾는다."""
@@ -49,6 +53,27 @@ def _look_forward_quat(pitch_down: float = 0.0) -> np.ndarray:
     return quat
 
 
+def _add_to_inertial(body, parts) -> None:
+    """body 의 관성(질량, 무게중심, 관성 텐서)에 parts 를 합친다. parts: (질량, 중심, 그 중심에서의 관성 텐서) 들."""
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, np.asarray(body.iquat, dtype=float))
+    rot = rot.reshape(3, 3)
+    items = [(float(body.mass), np.asarray(body.ipos, dtype=float), rot @ np.diag(body.inertia) @ rot.T)]
+    items += [(m, np.asarray(pos, dtype=float), np.asarray(inertia, dtype=float)) for m, pos, inertia in parts]
+    mass = sum(m for m, _, _ in items)
+    com = sum(m * pos for m, pos, _ in items) / mass
+    total = np.zeros((3, 3))
+    for m, pos, inertia in items:               # 평행축 정리로 새 무게중심에 옮겨 더한다
+        d = pos - com
+        total += inertia + m * (d @ d * np.eye(3) - np.outer(d, d))
+    moments, axes = np.linalg.eigh(total)       # 주축과 주 관성 모멘트
+    if np.linalg.det(axes) < 0:
+        axes[:, 0] *= -1
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, axes.flatten())
+    body.mass, body.ipos, body.inertia, body.iquat = mass, com, moments, quat
+
+
 def go2_spec() -> mujoco.MjSpec:
     """Go2 에 물대포(팬 · 틸트)와 전방 카메라를 단 MjSpec."""
     spec = mujoco.MjSpec.from_file(str(find_go2_dir() / "go2.xml"))
@@ -64,8 +89,8 @@ def go2_spec() -> mujoco.MjSpec:
                     quat=_look_forward_quat(pitch_down=0.17))
 
     # 물탱크 + 팬/틸트 포탑
-    base.add_geom(name="water_tank", type=mujoco.mjtGeom.mjGEOM_BOX, pos=[-0.08, 0, 0.085],
-                  size=[0.11, 0.07, 0.03], rgba=[0.75, 0.1, 0.1, 1], mass=1.0, **no_collide)
+    base.add_geom(name="water_tank", type=mujoco.mjtGeom.mjGEOM_BOX, pos=TANK_POS,
+                  size=TANK_SIZE, rgba=[0.75, 0.1, 0.1, 1], **no_collide)
     pan = base.add_body(name="cannon_pan", pos=[0.12, 0.0, 0.07])
     pan.add_joint(name="cannon_pan_joint", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[0, 0, 1],
                   range=[-2.6, 2.6], damping=0.5, armature=0.005, frictionloss=0.0)
@@ -81,9 +106,18 @@ def go2_spec() -> mujoco.MjSpec:
     tilt.add_site(name="nozzle", pos=[0.17, 0, 0], size=[0.012, 0.012, 0.012], rgba=[0.2, 0.6, 1, 1])
 
     # 라이다: 물탱크 위 원통. 실제 거리 계산은 hotdog/sensors/lidar.py 가 이 사이트에서 한다.
-    base.add_geom(name="lidar_geom", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[-0.1, 0, 0.145],
-                  size=[0.045, 0.03, 0], rgba=[0.1, 0.1, 0.12, 1], mass=0.3, **no_collide)
+    base.add_geom(name="lidar_geom", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=LIDAR_POS,
+                  size=[LIDAR_RADIUS, LIDAR_HALF_HEIGHT, 0], rgba=[0.1, 0.1, 0.12, 1], **no_collide)
     base.add_site(name="lidar", pos=[-0.1, 0, 0.15], size=[0.01, 0.01, 0.01], rgba=[0, 1, 1, 1])
+
+    # 물탱크와 라이다의 무게를 몸통의 관성에 합친다. Go2 몸통에는 <inertial> 이 적혀 있어서, 도형에 mass 를 주는
+    # 것만으로는 MuJoCo 가 그 무게를 세지 않는다 (inertial 이 있으면 도형에서 관성을 추정하지 않는다).
+    a, b, c = TANK_SIZE
+    r, h = LIDAR_RADIUS, LIDAR_HALF_HEIGHT
+    _add_to_inertial(base, [
+        (TANK_MASS, TANK_POS, TANK_MASS / 3 * np.diag([b * b + c * c, a * a + c * c, a * a + b * b])),
+        (LIDAR_MASS, LIDAR_POS, LIDAR_MASS * np.diag([r * r / 4 + h * h / 3, r * r / 4 + h * h / 3, r * r / 2])),
+    ])
 
     # IMU: Go2 모델에 원래 있는 imu 사이트에 센서를 붙인다
     site = mujoco.mjtObj.mjOBJ_SITE

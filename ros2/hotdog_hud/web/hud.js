@@ -12,7 +12,7 @@ const STATE_CLASS = ['s-off', 's-search', 's-search', 's-approach', 's-fire', 's
 const DONE = 7, FAILED = 8, APPROACH = 3, EXTINGUISH = 4;
 // 사건 번호 → 알림 색 (hotdog::EventType 순서)
 const EVENT_CLASS = ['', '', 'ev-fire', 'ev-smoke', 'ev-person', 'ev-fire', 'ev-ok', 'ev-warn', 'ev-fire', 'ev-warn',
-  'ev-ok', 'ev-stairs', 'ev-stairs', '', 'ev-ok', 'ev-warn', 'ev-warn', 'ev-warn'];
+  'ev-ok', 'ev-stairs', 'ev-stairs', '', 'ev-ok', 'ev-warn', 'ev-warn', 'ev-warn', 'ev-warn'];
 const EV_FLOOR_DONE = 10;
 const WITH_ID = new Set([2, 3, 4, 5, 6, 7, 8]);
 const CAMERA_HFOV = 107.6 * Math.PI / 180;      // Body 카메라의 가로 시야각 (세로 75도, 16:9)

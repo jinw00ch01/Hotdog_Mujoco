@@ -319,7 +319,7 @@ def building_xml(cfg: BuildingConfig | None = None, extra_worldbody: str = "",
     top = cfg.floors * cfg.floor_height
     return f"""<mujoco model="hotdog_building">
   <compiler angle="radian" autolimits="true" texturedir="{TEXTURE_DIR}"/>
-  <option timestep="0.002" cone="elliptic" impratio="100">
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="100">
     <flag sleep="enable"/>
   </option>
   <visual>

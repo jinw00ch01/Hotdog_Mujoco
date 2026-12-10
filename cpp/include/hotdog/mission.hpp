@@ -40,6 +40,7 @@ enum class EventType : int {
   MissionStart = 0, FloorStart = 1, FireFound = 2, SmokeFound = 3, PersonFound = 4, ExtinguishStart = 5,
   FireOut = 6, FireGiveUp = 7, Reignite = 8, ViewpointSkipped = 9, FloorDone = 10, StairsStart = 11,
   StairsDone = 12, ReturnStart = 13, MissionDone = 14, Fell = 15, Stuck = 16, Failed = 17,
+  StairsStall = 18,
 };
 
 struct MissionConfig {
@@ -178,7 +179,9 @@ class HOTDOG_API Mission {
   void begin_recover();
   void fail();
   bool on_stairs() const;
+  bool stalled(const Command& cmd);
   void check_stuck(const Command& cmd);
+  Command stairs_command();
   void skip_viewpoint();
 
   Command do_search();
@@ -222,6 +225,7 @@ class HOTDOG_API Mission {
 
   Vec2 stuck_pos_;
   double stuck_yaw_ = 0.0, stuck_t0_ = 0.0, recover_until_ = 0.0;
+  double stairs_pause_until_ = 0.0;
   int recover_count_ = 0;
 
   std::deque<Event> events_;

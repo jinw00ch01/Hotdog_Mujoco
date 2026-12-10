@@ -102,6 +102,7 @@ void Mission::start(int floor, Vec2 pos, double time) {
   events_.clear();
   target_ = -1;
   recover_count_ = 0;
+  stairs_pause_until_ = 0.0;           // 시뮬레이터가 다시 떠서 시간이 0 으로 돌아와도 서 있지 않게
   paused_ = false;
   for (auto& [f, fd] : floors_) {
     (void)f;
@@ -543,7 +544,7 @@ Command Mission::do_stairs() {
     }
     return cmd;
   }
-  const Command cmd = follower_.update(pos_, yaw_);
+  const Command cmd = stairs_command();
   if (follower_.done()) {
     floor_ += 1;
     emit(EventType::StairsDone, floor_, 0, pos_);
@@ -591,7 +592,7 @@ Command Mission::do_return() {
     return cmd;
   }
   if (phase_ == kOnStairs) {
-    const Command cmd = follower_.update(pos_, yaw_);
+    const Command cmd = stairs_command();
     const int arrived = follower_.done() ? 1 : std::max(1, stairs_from_ - follower_.index() / 4);
     while (floor_ > arrived) {
       floor_ -= 1;
@@ -624,17 +625,42 @@ Command Mission::do_return() {
   return cmd;
 }
 
+// --- 계단 위에서 굳었을 때 ---------------------------------------------------------
+//
+// 걸음 정책은 드물게 계단 위에서 한 자세로 굳는다 (세 발로 균형을 잡고 선 채 같은 관절 목표만 낸다). 같은 명령으로는
+// 풀리지 않고 물러나라는 명령도 듣지 않는다. 잠깐 서라고 하면 기본 자세로 돌아오고, 다시 걸으라고 하면 걸음을 새로
+// 시작한다. 그래서 계단에서는 물러나지 않고 잠깐 섰다가 같은 길을 이어 간다. 그래도 안 되면 계단 시간 한도가 끝낸다.
+
+namespace {
+constexpr double kStairsPause = 1.0;      // 굳었을 때 서 있는 시간 (s)
+}
+
+Command Mission::stairs_command() {
+  if (now_ < stairs_pause_until_) return {};
+  const Command cmd = follower_.update(pos_, yaw_);
+  if (!stalled(cmd)) return cmd;
+  emit(EventType::StairsStall, floor_, 0, pos_);
+  stairs_pause_until_ = now_ + kStairsPause;
+  stuck_t0_ = stairs_pause_until_;
+  return {};
+}
+
 // --- 묶였을 때 ------------------------------------------------------------------
 
-void Mission::check_stuck(const Command& cmd) {
+// 움직이라는 명령인데 stuck_time 넘게 제자리인가. 움직였거나 서 있으라는 명령이면 기준 자리를 새로 잡는다.
+bool Mission::stalled(const Command& cmd) {
   const bool moving = std::fabs(cmd.vx) > 0.05 || std::fabs(cmd.vy) > 0.05 || std::fabs(cmd.wz) > 0.1;
   if (!moving || dist(pos_, stuck_pos_) > 0.15 || std::fabs(wrap(yaw_ - stuck_yaw_)) > 0.3) {
     stuck_pos_ = pos_;
     stuck_yaw_ = yaw_;
     stuck_t0_ = now_;
-    return;
+    return false;
   }
-  if (now_ - stuck_t0_ > cfg_.stuck_time) begin_recover();
+  return now_ - stuck_t0_ > cfg_.stuck_time;
+}
+
+void Mission::check_stuck(const Command& cmd) {
+  if (stalled(cmd)) begin_recover();
 }
 
 void Mission::begin_recover() {

@@ -46,7 +46,7 @@ from std_msgs.msg import String
 STATES = ["대기", "수색", "둘러보기", "접근", "소화", "계단", "복귀", "완료", "실패", "빠져나오기"]
 EVENTS = ["임무 시작", "층 수색 시작", "불 발견", "연기 발견", "사람 발견", "소화 시작", "불 꺼짐", "소화 포기",
           "불이 다시 보임", "살필 곳 건너뜀", "층 수색 끝", "계단 진입", "층 도착", "복귀 시작", "임무 완료",
-          "넘어짐", "묶여서 물러남", "임무 실패"]
+          "넘어짐", "묶여서 물러남", "임무 실패", "계단에서 굳어 잠깐 섬"]
 COMMANDS = ("start", "pause", "resume")
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/index.html": ("index.html", "text/html; charset=utf-8"),
