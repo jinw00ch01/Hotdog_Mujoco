@@ -11,6 +11,8 @@ import numpy as np
 from mujoco import mjrf
 from mujoco.rendering.filament import model_scene, renderer
 
+from .scene import sync_world_geoms
+
 
 class FilamentRenderer:
     def __init__(self, model: mujoco.MjModel, width: int = 1280, height: int = 720):
@@ -32,6 +34,7 @@ class FilamentRenderer:
             camera = mujoco.MjvCamera()
             camera.type = int(mujoco.mjtCamera.mjCAMERA_FIXED)
             camera.fixedcamid = cam_id
+        sync_world_geoms(self.model, data)
         self._scene.update(data)
         view = renderer.View(scene="main", target="out",
                              camera=mujoco.mjv_camera2GLCamera(self.model, data, camera))
@@ -43,6 +46,33 @@ class FilamentRenderer:
         self._scene = None
         self._renderer = None
         self._ctx = None
+
+
+class LampShadows:
+    """천장등 그림자를 보는 곳 가까이에만 준다.
+
+    그림자를 만드는 점광원은 하나하나가 비싸고(여섯 방향 그림자 지도), Filament 가 한 번에 다룰 수 있는 수에도
+    한도가 있다. 10층 건물에는 천장등이 130개쯤 있으므로, 보는 곳에서 가까운 count 개만 그림자를 켠다.
+    같은 층의 등을 먼저 고르도록 높이 차이에는 큰 가중치를 준다. `light_castshadow` 는 실행 중에 바꿔도 반영된다.
+    """
+
+    def __init__(self, model: mujoco.MjModel, count: int = 4, tag: str = "_lamp_"):
+        self.model, self.count = model, count
+        self.ids = np.array([i for i in range(model.nlight) if tag in model.light(i).name], dtype=int)
+        self._chosen = None
+
+    def focus(self, point) -> None:
+        """point(세계 좌표) 가까이의 등에만 그림자를 켠다."""
+        if not len(self.ids) or self.count <= 0:
+            return
+        d = self.model.light_pos[self.ids] - np.asarray(point, dtype=float)
+        d[:, 2] *= 6.0
+        chosen = self.ids[np.argsort(np.einsum("ij,ij->i", d, d))[:self.count]]
+        key = tuple(sorted(chosen))
+        if key != self._chosen:
+            self._chosen = key
+            self.model.light_castshadow[self.ids] = 0
+            self.model.light_castshadow[chosen] = 1
 
 
 def free_camera(lookat, distance: float, azimuth: float, elevation: float) -> mujoco.MjvCamera:

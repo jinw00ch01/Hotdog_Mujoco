@@ -39,7 +39,7 @@ def lamp_positions(cfg: BuildingConfig) -> list[tuple[str, float, float]]:
 
 
 def interior_xml(cfg: BuildingConfig, lamp_shadows: bool = True) -> str:
-    from .layout import FLOOR_PLAN
+    from .layout import floor_plan
 
     x = _Xml()
     BX, BY, H = cfg.size_x, cfg.size_y, cfg.floor_height
@@ -48,7 +48,7 @@ def interior_xml(cfg: BuildingConfig, lamp_shadows: bool = True) -> str:
     lights = []
     for f in range(1, cfg.floors + 1):
         z0 = cfg.floor_z(f)
-        plan = FLOOR_PLAN.get(f, FLOOR_PLAN[2])
+        plan = floor_plan(f)
         # 바닥재
         for name, (x0, x1, y0, y1) in rooms.items():
             use = plan[name].__name__ if name in plan else ""

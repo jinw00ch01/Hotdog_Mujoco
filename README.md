@@ -1,39 +1,40 @@
 # Hotdog_Mujoco — 소방 사족보행 로봇
 
-서울 도심의 3층 건물에 불이 났다. 물대포를 단 사족보행 로봇(Unitree Go2)이 층마다 돌아다니며
-카메라로 연기 · 불 · 사람을 찾고, 강화학습 정책으로 계단을 올라 2 · 3층까지 수색하고, 찾은 불을 끈다.
+서울 도심의 10층 건물에 불이 났다. 물대포를 단 사족보행 로봇(Unitree Go2)이 층마다 돌아다니며
+카메라로 연기 · 불 · 사람을 찾고, 강화학습 정책으로 계단을 올라 꼭대기 층까지 수색하고, 찾은 불을 끈다.
 진행 상황은 웹 HUD 로 지켜본다.
 
 ![건물 전경](docs/images/overview.png)
 
-| 출입구 앞 거리 | 1층 로비 |
-|---|---|
-| ![거리](docs/images/street.png) | ![로비](docs/images/lobby.png) |
+| 길 건너에서 본 건물 | 출입구 앞 거리 | 1층 로비 |
+|---|---|---|
+| ![건물](docs/images/tower.png) | ![거리](docs/images/street.png) | ![로비](docs/images/lobby.png) |
 
-| 2층 사무실 화재 | 3층 로비 화재 |
+| 2층 사무실 화재 | 7층 로비 화재 |
 |---|---|
-| ![2층 화재](docs/images/office_fire_2f.png) | ![3층 화재](docs/images/lobby_fire_3f.png) |
+| ![2층 화재](docs/images/office_fire_2f.png) | ![7층 화재](docs/images/lobby_fire_7f.png) |
 
 | 추적 카메라 (Hotdog Chase) | 정면 Body 카메라 | 복도 |
 |---|---|---|
 | ![추적 카메라](docs/images/chase_cam_stairs.png) | ![Body 카메라](docs/images/body_cam_stairs.png) | ![복도](docs/images/corridor.png) |
 
-| 1층 (하늘색 점은 라이다가 맞은 곳) | 2층 | 3층 |
-|---|---|---|
-| ![1층](docs/images/lidar_floor1.png) | ![2층](docs/images/floor2.png) | ![3층](docs/images/floor3.png) |
+| 1층 (하늘색 점은 라이다가 맞은 곳) | 2~10층 |
+|---|---|
+| ![1층](docs/images/lidar_floor1.png) | ![2~10층](docs/images/floors.png) |
 
 ## 지금 되는 것 (0단계)
 
-- 파이썬 코드로 만드는 3층 건물 MJCF: 24 m x 14 m, 층마다 방 6개 · 복도 · 로비, 북동쪽 ㄷ자 계단 (단 높이 15 cm, 디딤판 28 cm)
-- 층별 용도와 가구: 1층 편의점 · 카페 · 창고 · 사무실 · 회의실 · 관제실, 2층 사무실 · 서버실 · 회의실 · 휴게실, 3층 침실 · 거실 · 주방 · 서재 · 창고
-- 소품 36종 약 280개: 책상, 의자, 진열대, 냉장 진열장, 소파, 침대, 서버 랙, 가스통, 소화기, 잔해, 움직이는 상자 등
+- 파이썬 코드로 만드는 10층 건물 MJCF: 24 m x 14 m, 높이 27 m, 층마다 방 6개 · 복도 · 로비, 북동쪽 ㄷ자 계단 (단 높이 15 cm, 디딤판 28 cm)
+- 층별 용도 (주상복합): 1층 상가(편의점 · 카페 · 방재실), 2~6층 사무실(서버실 · 회의실 · 휴게실, 5층은 구내식당),
+  7~10층 주거(침실 · 거실 · 주방 · 서재). 층수는 `BuildingConfig(floors=...)` 로 바꾼다
+- 소품 36종 약 830개: 책상, 의자, 진열대, 냉장 진열장, 소파, 침대, 서버 랙, 가스통, 소화기, 잔해, 움직이는 상자 등
 - 건물 밖 거리: 도로 · 인도 · 횡단보도, 소방차, 주차 차량, 라바콘, 소화전, 가로등, 가로수, 주변 건물
 - Go2 + 물대포(팬 · 틸트 2축) + 라이다(360도, 필요하면 여러 층) + IMU(자세 · 각속도 · 가속도)
 - 카메라 둘, 모두 모양이 없어 화면과 다른 센서에 보이지 않는다
   - 정면 Body 카메라 `go2/body_cam`: 몸통 앞에 붙어 앞을 본다 (인식용)
   - 추적 카메라 `chase_cam`: 로봇 뒤 1.9 m, 위 1.05 m 에서 따라가며 로봇을 본다 (HUD 용). 몸통 기울기는 따라가지 않고,
     방향은 부드럽게 따라가며, 벽이나 가구에 가리면 로봇 쪽으로 당겨진다
-- 불 9곳 · 연기 · 사람 7명 대역 (불꽃은 일렁이고 주위를 주황빛으로 비춘다. 아직 꺼지지는 않음)
+- 불 23곳 · 연기 · 사람 17명 대역, 모든 층에 있고 5 · 7 · 10층이 가장 심하다 (불꽃은 일렁이고 주위를 주황빛으로 비춘다. 아직 꺼지지는 않음)
 - 사실적인 화면: MuJoCo 4 의 Filament PBR 렌더러. 재질마다 금속성 · 거칠기, 코드로 만든 텍스처(타일 · 나무 · 카펫 ·
   콘크리트 · 아스팔트 · 보도블록 · 외벽), 해 질 녘 하늘빛, 방마다 천장등과 그림자, 가로등, 불 켜진 주변 건물 창,
   주변광 차폐 · 블룸 · ACES 톤매핑
@@ -49,13 +50,15 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python scripts/view.py --cutaway
 ```
 
-- `--spawn entrance|lobby|stairs|2f|3f` 시작 위치, 뷰어 안에서는 숫자 키 1~5
+- `--spawn entrance|lobby|stairs|2f|...|10f` 시작 위치
+- 뷰어 안에서 로봇 옮기기: 숫자 키 `1`~`9`, `0` 은 그 층으로(0 은 10층), `PageUp`/`PageDown` 한 층 위/아래,
+  `E` 출입구 앞, `S` 1층 계단 앞 (`--classic` 에서는 숫자 키와 PageUp/PageDown 만)
 - 마우스: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 와 함께면 위아래), 휠 확대/축소
 - 키: `C` 시점 바꾸기 (자유 → 추적 카메라 → Body 카메라), `F` 로봇 따라가기, `L` 라이다 점 켜고 끄기, `Esc` 종료
 - `--view free|chase|body` 처음 시점
 - `--cutaway` 외벽을 반투명하게, `--no-hazards` 불 · 연기 · 사람 없이
 - `--lidar` 라이다가 맞은 점을 그리고 IMU 값을 1초마다 출력
-- `--fast` 천장등 그림자를 꺼서 약 2배 빠르게 (RTX 5060 노트북, 1280x720: 기본 약 30 fps, `--fast` 약 60 fps)
+- `--fast` 천장등 그림자를 꺼서 더 빠르게 (RTX 5060 노트북, 1280x720: 기본 20~30 fps, `--fast` 약 35 fps)
 - `--classic` 예전 MuJoCo 기본 뷰어(고전 OpenGL 렌더러). GPU 가 Vulkan 을 지원하지 않을 때 쓴다
 - `.venv/bin/python scripts/render_preview.py` 창 없이 `docs/images/` 그림을 다시 만든다
 
@@ -101,5 +104,8 @@ RL 학습과 정책 추론, 카메라 인식, 웹 HUD. Python 이 만든 장면�
 - 재질과 조명은 사실적이지만 모양은 여전히 기본 도형이다 (가구는 상자, 사람은 캡슐, 불꽃은 타원체).
   실제 3D 모델과 사진 텍스처를 쓰면 더 나아지지만 외부 자산을 받아야 한다.
 - MuJoCo 4.0.1 의 공식 Studio 뷰어 창은 이 노트북에서 오류로 뜨지 않아, Filament 그림을 GLFW 창에 그리는 뷰어를 직접 만들었다.
+- 10층 규모에서 속도를 지키려고 세 가지를 했다. 천장등 그림자는 보는 곳에서 가까운 4개에만 준다(`LampShadows`).
+  멈춰 있는 상자는 잠재운다(MuJoCo 의 sleep 옵션). 움직이지 않는 소품은 따로 body 를 만들지 않고 world 에 붙인다.
+  물리는 실시간의 약 30배로 돈다.
 - Filament 렌더러는 실행 중 도형 크기 변화를 반영하지 않는다 (위치 · 색 · 빛 세기는 반영). 불이 꺼지는 표현은 이 제약 안에서 만든다.
 - Go2 모델은 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) (BSD-3-Clause) 것을 그대로 쓰며 저장소에 넣지 않는다.

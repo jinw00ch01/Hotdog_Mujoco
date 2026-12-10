@@ -2,7 +2,7 @@
 """건물과 로봇을 창에 띄워 본다 (Filament PBR 렌더러).
 
     python scripts/view.py                 # 출입구 앞에서 시작
-    python scripts/view.py --spawn stairs  # entrance | lobby | stairs | 2f | 3f
+    python scripts/view.py --spawn stairs  # entrance | lobby | stairs | 2f | 3f | ... | 10f
     python scripts/view.py --no-hazards    # 불 · 연기 · 사람 없이
     python scripts/view.py --cutaway       # 외벽을 반투명하게 (계단실이 보인다)
     python scripts/view.py --lidar         # 라이다 점 표시 + IMU 값 출력
@@ -11,8 +11,8 @@
     python scripts/view.py --classic       # 예전 MuJoCo 기본 뷰어(고전 OpenGL)로 보기
 
 조작: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 를 누르면 위아래), 휠 확대/축소.
-키: 1~5 시작 위치 (출입구, 로비, 계단 앞, 2층, 3층) · C 시점 바꾸기 (자유 → 추적 → Body) · F 로봇 따라가기
-    L 라이다 점 켜고 끄기 · Esc 종료
+키: 1~9, 0 로봇을 그 층으로 (0 은 10층) · PageUp/PageDown 한 층 위/아래 · E 출입구 앞 · S 1층 계단 앞
+    C 시점 바꾸기 (자유 → 추적 → Body) · F 로봇 따라가기 · L 라이다 점 켜고 끄기 · Esc 종료
 로봇은 아직 걷지 못하고 제자리에 서 있기만 한다.
 """
 
@@ -28,7 +28,7 @@ import mujoco
 import numpy as np
 
 from hotdog.control.stand import StandController
-from hotdog.scene import make_scene, set_cutaway, set_markers, spawn_points
+from hotdog.scene import floor_spawn, make_scene, set_cutaway, set_markers, spawn_points, sync_world_geoms
 from hotdog.world.hazards import HazardAnimator
 
 
@@ -36,7 +36,7 @@ class Simulation:
     """뷰어 종류와 상관없는 부분: 실시간에 맞춘 물리 진행, 라이다/IMU, 불꽃 일렁임."""
 
     def __init__(self, args, classic: bool):
-        self.args = args
+        self.args, self.classic = args, classic
         self.scene = make_scene(hazards=not args.no_hazards, spawn=args.spawn, classic=classic,
                                 lamp_shadows=not args.fast, lidar_markers=0 if classic else 360)
         self.model, self.data = self.scene.model, self.scene.data
@@ -44,7 +44,7 @@ class Simulation:
             set_cutaway(self.model)
         self.controller = StandController(self.scene.robot)
         self.animator = HazardAnimator(self.model, self.scene.scenario)
-        self.spawns = list(spawn_points(self.scene.cfg))
+        self.spawns = spawn_points(self.scene.cfg)
         self.show_lidar = args.lidar
         self.points = None
         self.rebase()
@@ -52,12 +52,28 @@ class Simulation:
     def rebase(self):
         self.wall0, self.sim0, self.last_scan = time.time(), self.data.time, -1.0
 
-    def respawn(self, index: int):
-        if 0 <= index < len(self.spawns):
-            self.scene.reset(self.spawns[index])
+    @property
+    def floor(self) -> int:
+        """로봇이 지금 있는 층."""
+        cfg = self.scene.cfg
+        z = self.scene.robot.base_pos(self.data)[2]
+        return int(np.clip(z // cfg.floor_height + 1, 1, cfg.floors))
+
+    def respawn(self, name: str):
+        if name in self.spawns:
+            self.scene.reset(name)
             self.rebase()
             return True
         return False
+
+    def key_spawn(self, char: str):
+        """키 글자에 해당하는 시작 위치 이름 (없으면 None)."""
+        cfg = self.scene.cfg
+        if char in "1234567890":
+            return floor_spawn(cfg, 10 if char == "0" else int(char))
+        if char in ("+", "-"):                  # 한 층 위/아래
+            return floor_spawn(cfg, int(np.clip(self.floor + (1 if char == "+" else -1), 1, cfg.floors)))
+        return {"E": "entrance", "S": "stairs"}.get(char)
 
     def advance(self):
         """실제 시간만큼 물리를 진행한다 (한 화면에 최대 50 스텝)."""
@@ -71,6 +87,8 @@ class Simulation:
             self.rebase()
         self.animator.update(d.time)
         self.scene.chase.update(d)
+        if self.classic:                        # Filament 쪽은 그릴 때 렌더러가 알아서 한다
+            sync_world_geoms(m, d)
         if d.time - self.last_scan >= 0.1:      # 라이다 10 Hz
             self.last_scan = d.time
             robot = self.scene.robot
@@ -88,7 +106,7 @@ class Simulation:
 def run_filament(args):
     import glfw
 
-    from hotdog.render import FilamentRenderer
+    from hotdog.render import FilamentRenderer, LampShadows
 
     sim = Simulation(args, classic=False)
     model, data, robot = sim.model, sim.data, sim.scene.robot
@@ -97,7 +115,7 @@ def run_filament(args):
         raise RuntimeError("GLFW 를 초기화하지 못했습니다 (화면이 있는 환경에서 실행하세요).")
     window = glfw.create_window(args.width, args.height, "Hotdog - Filament", None, None)
     glfw.make_context_current(window)
-    glfw.swap_interval(1)
+    glfw.swap_interval(0)       # 수직동기를 기다리면 화면 한 장이 33 ms 를 조금만 넘어도 50 ms 로 밀린다
     context = mujoco.MjrContext(model, mujoco.mjtFontScale.mjFONTSCALE_150)   # 화면에 픽셀과 글자를 그리는 용도
     width, height = glfw.get_framebuffer_size(window)
     renderer = FilamentRenderer(model, width, height)
@@ -121,8 +139,10 @@ def run_filament(args):
             state["follow"] = not state["follow"]
         elif key == glfw.KEY_L:
             sim.show_lidar = not sim.show_lidar
-        elif sim.respawn(key - glfw.KEY_1):
-            cam.lookat[:] = robot.base_pos(data)
+        else:
+            char = {glfw.KEY_PAGE_UP: "+", glfw.KEY_PAGE_DOWN: "-"}.get(key) or (chr(key) if 32 <= key < 127 else "")
+            if char and sim.respawn(sim.key_spawn(char)):
+                cam.lookat[:] = robot.base_pos(data)
 
     def on_cursor(w, x, y):
         last, state["last"] = state["last"], (x, y)
@@ -151,7 +171,8 @@ def run_filament(args):
     glfw.set_scroll_callback(window, on_scroll)
 
     start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
-    help_text = "1-5 spawn   C view   F follow   L lidar   Esc quit"
+    help_text = "1-9,0 floor   PgUp/PgDn   E entrance   S stairs   C view   F follow   L lidar   Esc quit"
+    shadows = None if args.fast else LampShadows(model)
     while not glfw.window_should_close(window) and not state["quit"]:
         sim.advance()
         set_markers(model, sim.points if sim.points is not None else [])
@@ -161,13 +182,15 @@ def run_filament(args):
         if w > 0 and h > 0:
             if (w, h) != (renderer.width, renderer.height):
                 renderer.resize(w, h)
+            if shadows is not None:             # 그림자는 보는 곳 가까운 천장등에만
+                shadows.focus(cam.lookat if state["view"] == "free" else robot.base_pos(data))
             image = renderer.render(data, cameras[state["view"]])
             viewport = mujoco.MjrRect(0, 0, w, h)
             mujoco.mjr_drawPixels(np.ascontiguousarray(image[::-1]).ravel(), None, viewport, context)
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,
                                help_text, f"{fps:4.0f} fps", context)
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT, viewport,
-                               labels[state["view"]], "", context)
+                               f"{labels[state['view']]}   {sim.floor}F", "", context)
             glfw.swap_buffers(window)
         glfw.poll_events()
         frames += 1
@@ -196,13 +219,17 @@ def run_classic(args):
                                     np.array(rgba, dtype=np.float32))
                 scn.ngeom += 1
 
-    with mujoco.viewer.launch_passive(model, data, key_callback=lambda key: pending.append(key - ord("1"))) as viewer:
+    with mujoco.viewer.launch_passive(model, data, key_callback=lambda key: pending.append(key)) as viewer:
         viewer.cam.lookat[:] = robot.base_pos(data)
         viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = 6.0, 120, -20
         start = time.time()
         while viewer.is_running():
-            if pending and sim.respawn(pending.pop()):
-                viewer.cam.lookat[:] = robot.base_pos(data)
+            if pending:
+                key = pending.pop()
+                # 기본 뷰어가 글자 키를 이미 쓰고 있어서 숫자 키와 PageUp/PageDown(GLFW 266/267)만 받는다
+                char = {266: "+", 267: "-"}.get(key) or (chr(key) if ord("0") <= key <= ord("9") else "")
+                if char and sim.respawn(sim.key_spawn(char)):
+                    viewer.cam.lookat[:] = robot.base_pos(data)
             sim.advance()
             if sim.points is not None:
                 draw_points(viewer, sim.points)

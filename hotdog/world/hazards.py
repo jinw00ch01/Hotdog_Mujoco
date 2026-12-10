@@ -75,28 +75,53 @@ def default_scenario(cfg: BuildingConfig | None = None) -> Scenario:
 
     lobby = cfg.rooms()["lobby"]
     lx, ly = lobby[0], lobby[2]
+    mid_y = cfg.size_y / 2
 
-    fire(1, "S3", 4.2, 4.5, 0.9)
-    fire(1, "S2", 2.8, 3.9, 0.7, smoke=1.3)
-    person(1, "S1", 2.8, 2.2, yaw=1.0)
-    person(1, "N3", 2.8, 2.8, yaw=0.4, lying=True, shirt="0.8 0.65 0.15 1")
+    def lobby_fire(floor, dx, dy, scale, smoke):
+        sc.fires.append(Fire(f"fire_{floor}f_lobby", floor, lx + dx, ly + dy, scale=scale))
+        sc.smokes.append(Smoke(f"smoke_{floor}f_lobby", floor, lx + dx - 0.6, ly + dy + 0.3, smoke))
 
-    fire(2, "N1", 2.8, 4.9, 1.0, smoke=2.0)
-    fire(2, "S2", 2.8, 3.4, 0.8)
-    sc.fires.append(Fire("fire_2f_lobby", 2, lx + 5.5, ly + 6.3, scale=0.9))
-    sc.smokes.append(Smoke("smoke_2f_lobby", 2, lx + 5.0, ly + 6.0, 2.0))
-    person(2, "S1", 2.8, 2.9, yaw=1.2, lying=True, shirt="0.75 0.2 0.2 1")
-    person(2, "N3", 2.6, 1.9, yaw=-0.8)
+    def corridor_fire(floor, x, scale, smoke):
+        sc.fires.append(Fire(f"fire_{floor}f_corridor", floor, x, mid_y, scale=scale))
+        sc.smokes.append(Smoke(f"smoke_{floor}f_corridor", floor, x - 0.4, mid_y, smoke))
 
-    fire(3, "S3", 4.7, 4.0, 1.1, smoke=2.0)
-    fire(3, "N2", 3.4, 2.6, 0.8)
-    sc.fires.append(Fire("fire_3f_lobby", 3, lx + 5.0, ly + 3.4, scale=1.4))
-    sc.smokes.append(Smoke("smoke_3f_lobby", 3, lx + 4.0, ly + 4.0, 2.8))
-    sc.fires.append(Fire("fire_3f_corridor", 3, 8.4, cfg.size_y / 2, scale=0.6))
-    sc.smokes.append(Smoke("smoke_3f_corridor", 3, 8.0, cfg.size_y / 2, 2.2))
-    person(3, "S1", 2.8, 2.9, yaw=0.3, lying=True, shirt="0.2 0.6 0.3 1")
-    person(3, "N3", 1.6, 2.4, yaw=-0.5, shirt="0.55 0.3 0.65 1")
-    sc.people.append(Person("person_3f_lobby", 3, lx + 1.6, ly + 8.2, 0.9, True, "0.9 0.9 0.9 1"))
+    # 층별 (불, 사람). 5층 구내식당 주방에서 난 불이 위로 번졌고, 꼭대기 층과 7층이 가장 심하다.
+    floors = {
+        1: lambda: (fire(1, "S3", 4.2, 4.5, 0.9), fire(1, "S2", 2.8, 3.9, 0.7, smoke=1.3),
+                    person(1, "S1", 2.8, 2.2, yaw=1.0),
+                    person(1, "N3", 2.8, 2.8, yaw=0.4, lying=True, shirt="0.8 0.65 0.15 1")),
+        2: lambda: (fire(2, "N1", 2.8, 4.9, 1.0, smoke=2.0), fire(2, "S2", 2.8, 3.4, 0.8),
+                    lobby_fire(2, 5.5, 6.3, 0.9, 2.0),
+                    person(2, "S1", 2.8, 2.9, yaw=1.2, lying=True, shirt="0.75 0.2 0.2 1"),
+                    person(2, "N3", 2.6, 1.9, yaw=-0.8)),
+        3: lambda: (fire(3, "N2", 3.4, 2.6, 0.7, smoke=1.4),
+                    person(3, "S2", 2.8, 2.6, yaw=0.6, shirt="0.3 0.3 0.35 1")),
+        4: lambda: (fire(4, "N2", 2.8, 4.6, 0.9, smoke=1.8), fire(4, "S3", 3.6, 4.2, 0.8),
+                    person(4, "N3", 2.8, 2.2, yaw=-0.4, lying=True, shirt="0.2 0.5 0.6 1")),
+        5: lambda: (fire(5, "S3", 4.4, 4.2, 1.3, smoke=2.4), fire(5, "S1", 2.8, 3.6, 0.8),
+                    lobby_fire(5, 4.6, 5.8, 1.0, 2.2),
+                    person(5, "S2", 2.8, 2.4, yaw=0.9, lying=True, shirt="0.9 0.9 0.9 1"),
+                    person(5, "N2", 2.8, 2.6, yaw=-0.6, shirt="0.75 0.45 0.15 1")),
+        6: lambda: (fire(6, "S2", 3.0, 3.6, 0.9, smoke=1.8), corridor_fire(6, 11.5, 0.6, 2.0),
+                    person(6, "S1", 2.8, 2.9, yaw=0.3, shirt="0.15 0.35 0.75 1"),
+                    person(6, "N3", 2.6, 2.0, yaw=-0.9, lying=True, shirt="0.55 0.3 0.65 1")),
+        7: lambda: (fire(7, "S3", 4.7, 4.0, 1.1, smoke=2.0), fire(7, "N2", 3.4, 2.6, 0.8),
+                    lobby_fire(7, 5.0, 3.4, 1.4, 2.8), corridor_fire(7, 8.4, 0.6, 2.2),
+                    person(7, "S1", 2.8, 2.9, yaw=0.3, lying=True, shirt="0.2 0.6 0.3 1"),
+                    person(7, "N3", 1.6, 2.4, yaw=-0.5, shirt="0.55 0.3 0.65 1")),
+        8: lambda: (fire(8, "N2", 3.2, 3.2, 0.8, smoke=1.6),
+                    person(8, "S2", 2.6, 2.6, yaw=1.1, lying=True, shirt="0.8 0.3 0.45 1")),
+        9: lambda: (fire(9, "S2", 3.2, 3.8, 1.0, smoke=2.0), fire(9, "N1", 2.8, 4.4, 0.8),
+                    person(9, "N2", 2.8, 2.4, yaw=-0.3, shirt="0.25 0.25 0.6 1"),
+                    person(9, "S1", 2.6, 2.4, yaw=0.8, lying=True, shirt="0.85 0.75 0.3 1")),
+        10: lambda: (fire(10, "S3", 4.6, 4.0, 1.1, smoke=2.0), lobby_fire(10, 5.0, 3.6, 1.4, 2.8),
+                     corridor_fire(10, 9.0, 0.7, 2.2),
+                     person(10, "N1", 2.8, 2.6, yaw=-0.5, shirt="0.6 0.2 0.2 1"),
+                     sc.people.append(Person("person_10f_lobby", 10, lx + 1.6, ly + 8.2, 0.9, True, "0.9 0.9 0.9 1"))),
+    }
+    for floor in range(1, cfg.floors + 1):
+        if floor in floors:
+            floors[floor]()
     return sc
 
 

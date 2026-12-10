@@ -112,7 +112,7 @@ def storage(p: _Placer):
     for v in (1.5, 2.5, 3.5):
         p("cabinet", w - 0.35, v, PI)
     for u, v, dz in ((1.9, d - 0.45, 0), (2.35, d - 0.45, 0), (2.1, d - 0.45, 0.4),
-                     (3.4, d - 0.45, 0), (0.45, 4.0, 0), (0.45, 4.45, 0)):
+                     (3.4, d - 0.45, 0), (0.45, 3.7, 0), (0.45, 4.15, 0)):
         p("box", u, v, dz=dz)
     p("debris", 3.2, 2.9, 0.6)
     p("extinguisher", w - 0.25, 0.3)
@@ -194,11 +194,36 @@ def study(p: _Placer):
     p("box", 1.2, d - 0.4)
 
 
+def _plan(s1, s2, s3, n1, n2, n3):
+    return {"S1": s1, "S2": s2, "S3": s3, "N1": n1, "N2": n2, "N3": n3}
+
+
+# 10층 주상복합: 1층 상가, 2~6층 사무실(5층은 구내식당), 7~10층 주거.
+# 남쪽 끝 방(S3)은 로비 쪽에도 문이 있어, 그 벽을 비워 두는 용도(사무실 · 창고 · 주방)만 둔다.
 FLOOR_PLAN = {
-    1: {"S1": store, "S2": cafe, "S3": storage, "N1": office, "N2": meeting, "N3": control_room},
-    2: {"S1": office, "S2": office, "S3": office, "N1": server_room, "N2": meeting, "N3": break_room},
-    3: {"S1": bedroom, "S2": living_room, "S3": kitchen_room, "N1": bedroom, "N2": study, "N3": storage},
+    1: _plan(store, cafe, storage, office, meeting, control_room),
+    2: _plan(office, office, office, server_room, meeting, break_room),
+    3: _plan(office, meeting, office, office, study, break_room),
+    4: _plan(meeting, office, storage, storage, server_room, control_room),
+    5: _plan(cafe, store, kitchen_room, meeting, break_room, storage),
+    6: _plan(office, office, office, meeting, study, break_room),
+    7: _plan(bedroom, living_room, kitchen_room, bedroom, study, storage),
+    8: _plan(living_room, bedroom, kitchen_room, study, bedroom, storage),
+    9: _plan(bedroom, living_room, kitchen_room, bedroom, bedroom, study),
+    10: _plan(living_room, bedroom, kitchen_room, study, living_room, storage),
 }
+# 층별 로비 모습: lobby(안내 데스크) · lounge(사무 층 휴게) · hall(주거 층 현관 홀) · debris(무너진 잔해)
+LOBBY_KIND = {1: "lobby", 2: "lounge", 3: "lounge", 4: "lounge", 5: "lounge", 6: "lounge",
+              7: "debris", 8: "hall", 9: "hall", 10: "debris"}
+
+
+def floor_plan(floor: int) -> dict:
+    """그 층의 방 용도. 표에 없는 층(10층보다 높은 건물)은 2~10층을 되풀이한다."""
+    return FLOOR_PLAN.get(floor) or FLOOR_PLAN[2 + (floor - 2) % 9]
+
+
+def lobby_kind(floor: int) -> str:
+    return LOBBY_KIND.get(floor) or LOBBY_KIND[2 + (floor - 2) % 9]
 
 
 # --- 공용 공간 -----------------------------------------------------------------
@@ -223,7 +248,8 @@ def _common(cfg: BuildingConfig, floor: int, out: list[Prop]):
     add("plant", xe + 0.1, 0.45)
     add("plant", xr + 0.45, 0.45)
 
-    if floor == 1:                     # 로비: 안내 데스크, 대기 소파, 자판기
+    kind = lobby_kind(floor)
+    if kind == "lobby":                # 로비: 안내 데스크, 대기 소파, 자판기
         add("counter", xe - 0.3, 5.5, PI)
         add("chair", xe + 0.2, 5.5, PI)
         add("sofa", xr + 0.6, 5.2, 0.0)
@@ -233,7 +259,7 @@ def _common(cfg: BuildingConfig, floor: int, out: list[Prop]):
         add("vending", xe, 9.4, PI, color="0.15 0.35 0.75 1")
         add("trash", xe + 0.1, 7.5)
         add("exit_sign", sum(cfg.entrance) / 2, 0.04, IN)
-    elif floor == 2:                   # 라운지
+    elif kind == "lounge":             # 라운지
         add("copier", xe, 3.0, PI)
         add("water_dispenser", xe + 0.2, 4.0, PI)
         add("bookshelf", xe + 0.2, 8.5, PI)
@@ -244,7 +270,16 @@ def _common(cfg: BuildingConfig, floor: int, out: list[Prop]):
             add("round_table", x, 1.4)
             add("stool", x - 0.65, 1.4)
             add("stool", x + 0.65, 1.4)
-    else:                              # 3층: 무너진 잔해와 짐
+    elif kind == "hall":               # 주거 층 현관 홀: 소파, 책장, 화분, 택배 상자
+        add("sofa", xr + 0.6, 6.2, 0.0, color="0.45 0.4 0.33 1")
+        add("coffee_table", xr + 1.7, 6.2)
+        add("bookshelf", xe + 0.2, 7.9, PI)
+        add("cabinet", xe + 0.15, 3.4, PI)
+        add("plant", xe + 0.1, 5.6)
+        add("plant", xr + 0.45, 9.4)
+        for x, y, dz in ((xe - 0.1, 2.0, 0), (xe - 0.1, 2.5, 0), (xe - 0.1, 2.25, 0.4)):
+            add("box", x, y, dz=dz)
+    else:                              # 불이 크게 난 층: 무너진 잔해와 짐
         add("debris", xr + 3.2, 7.2, 0.9)
         add("sofa", xr + 0.6, 6.0, 0.0, color="0.5 0.35 0.3 1")
         add("bookshelf", xe + 0.2, 8.6, PI)
@@ -273,20 +308,20 @@ def _street(cfg: BuildingConfig, out: list[Prop]):
     for x in (-11.0, 1.5, BX + 2.5, BX + 10.0):
         add("tree", x, -2.6)
     # 주변 건물
-    add("building", -8.5, BY / 2, size=(5.5, 8.0, 9.0), color="0.6 0.55 0.5 1")
-    add("building", BX + 10.0, BY / 2, size=(6.0, 8.5, 13.0), color="0.5 0.53 0.58 1")
-    add("building", BX / 2, BY + 20.0, size=(17.0, 6.0, 8.0), color="0.58 0.58 0.55 1")
+    add("building", -8.5, BY / 2, size=(5.5, 8.0, 12.0), color="0.6 0.55 0.5 1")
+    add("building", BX + 10.0, BY / 2, size=(6.0, 8.5, 10.0), color="0.5 0.53 0.58 1")
+    add("building", BX / 2, BY + 20.0, size=(17.0, 6.0, 15.0), color="0.58 0.58 0.55 1")
     add("car", 5.0, BY + 5.0, color="0.85 0.85 0.85 1")          # 건물 뒤 주차장
     add("car", 12.0, BY + 5.0, PI, color="0.3 0.35 0.3 1")
-    add("building", -14.0, -27.0, size=(10.0, 8.0, 12.0), color="0.52 0.5 0.5 1")
-    add("building", 7.0, -29.0, size=(8.0, 9.0, 18.0), color="0.45 0.5 0.56 1")
-    add("building", BX + 9.0, -27.0, size=(11.0, 8.0, 10.0), color="0.6 0.58 0.52 1")
+    add("building", -14.0, -27.0, size=(10.0, 8.0, 14.0), color="0.52 0.5 0.5 1")
+    add("building", 7.0, -29.0, size=(8.0, 9.0, 24.0), color="0.45 0.5 0.56 1")
+    add("building", BX + 9.0, -27.0, size=(11.0, 8.0, 12.0), color="0.6 0.58 0.52 1")
 
 
 def default_props(cfg: BuildingConfig) -> list[Prop]:
     out: list[Prop] = []
     for floor in range(1, cfg.floors + 1):
-        plan = FLOOR_PLAN.get(floor, FLOOR_PLAN[2])
+        plan = floor_plan(floor)
         for name, fill in plan.items():
             if name not in cfg.rooms():
                 continue
