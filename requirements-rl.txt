@@ -1,0 +1,6 @@
+# 보행 강화학습용 (따로 만든 가상환경 .venv-rl 에 설치, 약 6 GB. NVIDIA GPU + CUDA 13 드라이버 필요)
+#   uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r requirements-rl.txt
+# playground[rl] 이 PyTorch, MuJoCo Warp, rsl_rl, tensorboard 를 함께 설치한다.
+playground[rl]==1.1.0
+mujoco==4.0.1
+mujoco-warp==4.0.1

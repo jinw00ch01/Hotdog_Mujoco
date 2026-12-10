@@ -22,7 +22,7 @@
 |---|---|
 | ![1층](docs/images/lidar_floor1.png) | ![2~10층](docs/images/floors.png) |
 
-## 지금 되는 것 (0단계)
+## 지금 되는 것 (0~1단계)
 
 - 파이썬 코드로 만드는 10층 건물 MJCF: 24 m x 14 m, 높이 27 m, 층마다 방 6개 · 복도 · 로비, 북동쪽 ㄷ자 계단 (단 높이 15 cm, 디딤판 28 cm)
 - 층별 용도 (주상복합): 1층 상가(편의점 · 카페 · 방재실), 2~6층 사무실(서버실 · 회의실 · 휴게실, 5층은 구내식당),
@@ -38,7 +38,7 @@
 - 사실적인 화면: MuJoCo 4 의 Filament PBR 렌더러. 재질마다 금속성 · 거칠기, 코드로 만든 텍스처(타일 · 나무 · 카펫 ·
   콘크리트 · 아스팔트 · 보도블록 · 외벽), 해 질 녘 하늘빛, 방마다 천장등과 그림자, 가로등, 불 켜진 주변 건물 창,
   주변광 차폐 · 블룸 · ACES 톤매핑
-- 뷰어에서 로봇이 제자리에 서 있음 (관절 PD). 아직 걷지 못함
+- 강화학습으로 배운 보행 정책: 방향키로 걷고 돌고, 계단을 오르내린다 (아래 "보행 강화학습")
 
 ## 설치와 실행
 
@@ -61,8 +61,33 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 - `--fast` 천장등 그림자를 꺼서 더 빠르게 (RTX 5060 노트북, 1280x720: 기본 20~30 fps, `--fast` 약 35 fps)
 - `--classic` 예전 MuJoCo 기본 뷰어(고전 OpenGL 렌더러). GPU 가 Vulkan 을 지원하지 않을 때 쓴다
 - `.venv/bin/python scripts/render_preview.py` 창 없이 `docs/images/` 그림을 다시 만든다
+- 걷기 (`policies/walk.npz` 가 있을 때): 방향키 `↑` `↓` 앞뒤, `←` `→` 제자리 회전, `Shift`+`←` `→` 옆걸음.
+  누르는 동안만 움직인다. 계단 앞에서 `U` 를 누르면 한 층 올라가고 `D` 는 한 층 내려간다 (방향키를 누르면 멈춘다).
+  `--stand` 정책 없이 서 있기만, `--command 0.5,0,0` 처음부터 이 속도로 걷기
+- `.venv/bin/python scripts/walk_test.py --floors 3` 창 없이 1층에서 4층까지 계단 오르기 시험 (`--down`, `--lobby`, `--video out.mp4`)
 
 텍스처는 처음 실행할 때 `build/textures/` 에 만들어진다 (내려받는 파일 없음).
+
+## 보행 강화학습
+
+건물 장면(`.venv`)은 numpy 만으로 정책을 돌린다. 학습은 GPU 가 있는 별도 가상환경에서 한다.
+
+```bash
+uv venv .venv-rl --python 3.12 && uv pip install --python .venv-rl/bin/python -r requirements-rl.txt   # 약 6 GB
+.venv-rl/bin/python scripts/train_walk.py            # 3000번 갱신, RTX 5060 노트북에서 약 1시간
+.venv-rl/bin/tensorboard --logdir logs/walk          # 진행 상황
+```
+
+- 시뮬레이터: [MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp) (GPU) 로 Go2 4096대를 한꺼번에 돌리고,
+  [rsl_rl](https://github.com/leggedrobotics/rsl_rl) 의 PPO 로 학습한다. MuJoCo Playground 1.1.0 이 쓰는 것과 같은 조합이지만
+  Playground 에 사족보행 환경이 없어 환경(`hotdog/rl/env.py`)은 직접 썼다.
+- 로봇은 건물 장면과 같다 (Go2 + 물탱크 + 물대포 + 센서). 보이기만 하는 메시를 빼고 로봇끼리 충돌을 끈 것만 다르다.
+- 지형 (`hotdog/rl/terrain.py`): 평지 · 울퉁불퉁한 바닥 · 오르는 계단 · 내려가는 계단을 10단계 난이도로 깐 높이맵.
+  계단 단 높이 4~18 cm, 디딤판 26~34 cm (건물 계단은 15 cm, 28 cm). 멀리 걸어가면 어려운 칸으로, 넘어지면 쉬운 칸으로 옮긴다.
+- 정책 입력: IMU 자이로와 자세, 속도 명령, 관절 각도와 속도, 직전 출력, 몸 주변 15 x 9 점의 바닥 높이
+  (건물에서는 아래로 쏜 광선으로 잰다). 출력: 12개 관절 목표 각도 (50 Hz), PD(kp 50, kd 0.5)로 토크를 낸다.
+- 견고함을 위해 바닥 마찰, PD 이득, 몸통 무게(물탱크 물 양), 관측 잡음을 무작위로 바꾸고 가끔 옆에서 민다.
+- 학습이 끝나면 `policies/walk.npz` 로 내보낸다. 다른 체크포인트는 `scripts/train_walk.py --export logs/walk/<run>/model_N.pt`.
 
 ## 구성
 
@@ -80,14 +105,18 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 | `hotdog/sensors/` | 라이다(`mj_multiRay`, 필요할 때만 계산) · IMU 읽기 · 추적 카메라(`ChaseCamera`) |
 | `hotdog/scene.py` | 건물 + 소품 + 시나리오 + 로봇을 하나의 모델로 합치기, 시작 위치 |
 | `hotdog/control/stand.py` | 서 있기 PD 제어기 |
-| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기 |
+| `hotdog/control/walk.py` | 학습한 보행 정책 실행기 (numpy, 광선으로 높이 스캔) |
+| `hotdog/control/route.py` | 계단 오르내리기 경로와 경로 따라가기 |
+| `hotdog/rl/` | 보행 학습: 학습용 모델(`model.py`), 높이맵 지형(`terrain.py`), GPU 병렬 환경(`env.py`) |
+| `policies/walk.npz` | 학습한 보행 정책 (관측 정규화 + MLP 가중치) |
+| `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 보행 시험(`walk_test.py`) |
 
 ## 로드맵
 
 | 단계 | 내용 | 언어 | 상태 |
 |---|---|---|---|
 | 0 | 건물 + 소품 + 로봇(센서 포함) 스캐폴드, 뷰어 | Python | 완료 |
-| 1 | 보행 RL: 평지 → 계단 (MuJoCo Playground 방식, GPU 학습), 정책을 이 장면에서 실행 | Python | 예정 |
+| 1 | 보행 RL: 평지 → 계단 (MuJoCo Warp + rsl_rl, GPU 학습), 정책을 이 장면에서 실행 | Python | 완료 |
 | 2 | 층별 순찰 경로와 임무 상태기계 (수색 → 접근 → 소화 → 다음 층) | C++ | 예정 |
 | 3 | 카메라 인식: 불 · 연기 · 사람 (세그멘테이션 정답 → 필요하면 YOLO 학습) | Python | 예정 |
 | 4 | 소화: 노즐에서 물 구슬 발사, 맞으면 불 HP 감소 · 불꽃 축소 | C++ | 예정 |
