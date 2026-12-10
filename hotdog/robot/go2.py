@@ -1,4 +1,4 @@
-"""Unitree Go2 (MuJoCo Menagerie) + 물대포 마운트 + 전방 카메라 + 라이다 + IMU."""
+"""Unitree Go2 (MuJoCo Menagerie) + 물대포 마운트 + 정면 Body 카메라 + 라이다 + IMU."""
 
 from __future__ import annotations
 
@@ -57,8 +57,9 @@ def go2_spec() -> mujoco.MjSpec:
     base = spec.body("base")
     no_collide = dict(contype=0, conaffinity=0, group=2)
 
-    # 전방 카메라 (+x 를 바라봄, 살짝 아래로)
-    base.add_camera(name="front_cam", pos=[0.36, 0.0, 0.06], fovy=75,
+    # 정면 Body 카메라 (+x 를 바라봄, 살짝 아래로). 인식에 쓰는 카메라다.
+    # 카메라 본체 모양은 만들지 않는다: 화면에도 다른 센서에도 보이지 않고 무게도 없다.
+    base.add_camera(name="body_cam", pos=[0.36, 0.0, 0.06], fovy=75,
                     quat=_look_forward_quat(pitch_down=0.17))
 
     # 물탱크 + 팬/틸트 포탑
@@ -104,7 +105,9 @@ class Go2:
     def __init__(self, model: mujoco.MjModel, prefix: str = ""):
         self.model = model
         self.prefix = prefix
-        self.front_cam = prefix + "front_cam"
+        self.base_body = prefix + "base"
+        self.body_cam = prefix + "body_cam"
+        self.front_cam = self.body_cam        # 예전 이름
         self.nozzle_site = model.site(prefix + "nozzle").id
         self.imu = Imu(model, prefix)
         self.lidar = Lidar(model, prefix + "lidar", exclude_body=prefix + "base")

@@ -9,6 +9,7 @@ import mujoco
 import numpy as np
 
 from .robot.go2 import Go2, go2_spec
+from .sensors.chase_camera import CHASE_BODY_XML, ChaseCamera
 from .world.building import BuildingConfig, building_xml
 from .world.hazards import HAZARD_ASSETS, HAZARD_ASSETS_CLASSIC, Scenario, default_scenario, hazards_xml
 from .world.interior import interior_xml
@@ -16,7 +17,7 @@ from .world.layout import default_props
 from .world.props import Prop, prop_assets, props_xml, street_xml
 
 
-ROBOT_PREFIX = "go2/"     # 로봇 쪽 이름은 모두 go2/base, go2/front_cam 처럼 붙는다
+ROBOT_PREFIX = "go2/"     # 로봇 쪽 이름은 모두 go2/base, go2/body_cam 처럼 붙는다
 
 
 @dataclass
@@ -48,12 +49,15 @@ class Scene:
     robot: Go2
     cfg: BuildingConfig
     scenario: Scenario
+    chase: ChaseCamera | None = None      # 로봇을 따라가는 추적 카메라 (카메라 이름 "chase_cam")
 
     def reset(self, spawn: Spawn | str = "entrance"):
         if isinstance(spawn, str):
             spawn = spawn_points(self.cfg)[spawn]
         mujoco.mj_resetData(self.model, self.data)
         self.robot.reset(self.data, (spawn.x, spawn.y), self.cfg.floor_z(spawn.floor), spawn.yaw)
+        if self.chase is not None:
+            self.chase.reset(self.data)
 
 
 def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = None,
@@ -73,14 +77,15 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = No
         f'<geom name="marker{k}" class="visual" castshadow="false" type="sphere" size="0.035" '
         f'pos="0 0 {MARKER_PARK_Z}" material="marker"/>' for k in range(lidar_markers))
     world = "\n    ".join([interior_xml(cfg, lamp_shadows=lamp_shadows), street_xml(cfg), props_xml(cfg, props),
-                            hazards_xml(cfg, scenario), markers])
+                            hazards_xml(cfg, scenario), markers, CHASE_BODY_XML.format(fovy=50)])
     assets = (HAZARD_ASSETS_CLASSIC if classic else HAZARD_ASSETS) + prop_assets(props) + MARKER_ASSET
     xml = building_xml(cfg, extra_worldbody=world, extra_asset=assets)
     spec = mujoco.MjSpec.from_string(xml)
     spec.attach(go2_spec(), frame=spec.worldbody.add_frame(), prefix=ROBOT_PREFIX)
     model = spec.compile()
     data = mujoco.MjData(model)
-    scene = Scene(model, data, Go2(model, ROBOT_PREFIX), cfg, scenario)
+    robot = Go2(model, ROBOT_PREFIX)
+    scene = Scene(model, data, robot, cfg, scenario, ChaseCamera(model, robot.base_body))
     scene.reset(spawn)
     return scene
 

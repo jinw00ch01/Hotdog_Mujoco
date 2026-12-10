@@ -6,11 +6,12 @@
     python scripts/view.py --no-hazards    # 불 · 연기 · 사람 없이
     python scripts/view.py --cutaway       # 외벽을 반투명하게 (계단실이 보인다)
     python scripts/view.py --lidar         # 라이다 점 표시 + IMU 값 출력
+    python scripts/view.py --view chase    # free(자유 시점) | chase(추적 카메라) | body(정면 Body 카메라)
     python scripts/view.py --fast          # 천장등 그림자를 꺼서 더 빠르게
     python scripts/view.py --classic       # 예전 MuJoCo 기본 뷰어(고전 OpenGL)로 보기
 
 조작: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 를 누르면 위아래), 휠 확대/축소.
-키: 1~5 시작 위치 (출입구, 로비, 계단 앞, 2층, 3층) · C 로봇 카메라/자유 시점 · F 로봇 따라가기
+키: 1~5 시작 위치 (출입구, 로비, 계단 앞, 2층, 3층) · C 시점 바꾸기 (자유 → 추적 → Body) · F 로봇 따라가기
     L 라이다 점 켜고 끄기 · Esc 종료
 로봇은 아직 걷지 못하고 제자리에 서 있기만 한다.
 """
@@ -69,6 +70,7 @@ class Simulation:
         if steps == 50:                         # 너무 밀렸으면 따라잡으려 하지 않는다
             self.rebase()
         self.animator.update(d.time)
+        self.scene.chase.update(d)
         if d.time - self.last_scan >= 0.1:      # 라이다 10 Hz
             self.last_scan = d.time
             robot = self.scene.robot
@@ -103,7 +105,10 @@ def run_filament(args):
     cam = mujoco.MjvCamera()
     cam.lookat[:] = robot.base_pos(data)
     cam.distance, cam.azimuth, cam.elevation = 6.0, 120, -20
-    state = {"robot_cam": False, "follow": False, "last": None, "quit": False}
+    views = ["free", "chase", "body"]
+    cameras = {"free": cam, "chase": sim.scene.chase.name, "body": robot.body_cam}
+    labels = {"free": "FREE VIEW", "chase": "HOTDOG CHASE", "body": "BODY CAM"}
+    state = {"view": args.view, "follow": False, "last": None, "quit": False}
 
     def on_key(_w, key, _sc, action, _mods):
         if action != glfw.PRESS:
@@ -111,7 +116,7 @@ def run_filament(args):
         if key == glfw.KEY_ESCAPE:
             state["quit"] = True
         elif key == glfw.KEY_C:
-            state["robot_cam"] = not state["robot_cam"]
+            state["view"] = views[(views.index(state["view"]) + 1) % len(views)]
         elif key == glfw.KEY_F:
             state["follow"] = not state["follow"]
         elif key == glfw.KEY_L:
@@ -146,7 +151,7 @@ def run_filament(args):
     glfw.set_scroll_callback(window, on_scroll)
 
     start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
-    help_text = "1-5 spawn   C robot cam   F follow   L lidar   Esc quit"
+    help_text = "1-5 spawn   C view   F follow   L lidar   Esc quit"
     while not glfw.window_should_close(window) and not state["quit"]:
         sim.advance()
         set_markers(model, sim.points if sim.points is not None else [])
@@ -156,11 +161,13 @@ def run_filament(args):
         if w > 0 and h > 0:
             if (w, h) != (renderer.width, renderer.height):
                 renderer.resize(w, h)
-            image = renderer.render(data, robot.front_cam if state["robot_cam"] else cam)
+            image = renderer.render(data, cameras[state["view"]])
             viewport = mujoco.MjrRect(0, 0, w, h)
             mujoco.mjr_drawPixels(np.ascontiguousarray(image[::-1]).ravel(), None, viewport, context)
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,
                                help_text, f"{fps:4.0f} fps", context)
+            mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT, viewport,
+                               labels[state["view"]], "", context)
             glfw.swap_buffers(window)
         glfw.poll_events()
         frames += 1
@@ -211,6 +218,7 @@ def main():
     ap.add_argument("--no-hazards", action="store_true")
     ap.add_argument("--cutaway", action="store_true", help="외벽을 반투명하게")
     ap.add_argument("--lidar", action="store_true", help="라이다가 맞은 점을 그리고 IMU 값을 출력")
+    ap.add_argument("--view", default="free", choices=["free", "chase", "body"], help="처음 시점 (C 키로 바꾼다)")
     ap.add_argument("--fast", action="store_true", help="천장등 그림자를 끈다 (약 2배 빠름)")
     ap.add_argument("--classic", action="store_true", help="MuJoCo 기본 뷰어(고전 OpenGL 렌더러)")
     ap.add_argument("--width", type=int, default=1280)
