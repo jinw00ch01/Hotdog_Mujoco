@@ -1,0 +1,705 @@
+#include "hotdog/mission.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hotdog {
+
+namespace {
+
+constexpr double kViewpointReach = 0.30;
+constexpr double kStairFootReach = 0.15;
+constexpr double kStandReach = 0.25;
+
+double association_radius(Kind kind) {
+  switch (kind) {
+    case Kind::Fire: return 1.0;
+    case Kind::Person: return 1.2;
+    default: return 2.5;
+  }
+}
+
+EventType found_event(Kind kind) {
+  switch (kind) {
+    case Kind::Fire: return EventType::FireFound;
+    case Kind::Person: return EventType::PersonFound;
+    default: return EventType::SmokeFound;
+  }
+}
+
+}  // namespace
+
+Mission::Mission(const MissionConfig& cfg) : cfg_(cfg) { plan_.radius = cfg.robot_radius; }
+
+void Mission::set_floor_map(int floor, GridMap map) { floors_[floor].map = std::move(map); }
+
+void Mission::set_viewpoints(int floor, const std::vector<Viewpoint>& points) {
+  FloorData& fd = floors_[floor];
+  fd.vps = points;
+  fd.order.clear();
+  for (int i = 0; i < static_cast<int>(points.size()); ++i) fd.order.push_back(i);
+  fd.ordered = false;
+}
+
+void Mission::set_stairs(Vec2 a_foot, Vec2 a_top, Vec2 b_top, Vec2 b_foot) {
+  a_foot_ = a_foot;
+  a_top_ = a_top;
+  b_top_ = b_top;
+  b_foot_ = b_foot;
+}
+
+const GridMap* Mission::map(int floor) const {
+  auto it = floors_.find(floor);
+  return it == floors_.end() ? nullptr : &it->second.map;
+}
+
+std::vector<Viewpoint> Mission::viewpoints(int floor) const {
+  std::vector<Viewpoint> out;
+  auto it = floors_.find(floor);
+  if (it == floors_.end()) return out;
+  for (int i : it->second.order) out.push_back(it->second.vps[i]);
+  for (const Viewpoint& v : it->second.vps) {            // 갈 수 없어 순서에서 빠진 곳
+    if (it->second.ordered && v.state == 2 &&
+        std::none_of(out.begin(), out.end(), [&](const Viewpoint& o) { return dist(o.pos, v.pos) < 1e-9; })) {
+      out.push_back(v);
+    }
+  }
+  return out;
+}
+
+bool Mission::poll_event(Event& out) {
+  if (events_.empty()) return false;
+  out = events_.front();
+  events_.pop_front();
+  return true;
+}
+
+void Mission::emit(EventType type, int floor, int id, Vec2 at) {
+  events_.push_back({type, floor, id, at.x, at.y, now_});
+  if (events_.size() > 1000) events_.pop_front();
+}
+
+double Mission::aim_tilt(double d, double dz, double water_speed) {
+  constexpr double g = 9.81;
+  d = std::max(d, 0.05);
+  if (water_speed > 0.0) {
+    // 포물선의 낮은 쪽 풀이: tan(올림각) = (v^2 - sqrt(v^4 - g (g d^2 + 2 dz v^2))) / (g d)
+    const double v2 = water_speed * water_speed;
+    const double disc = v2 * v2 - g * (g * d * d + 2.0 * dz * v2);
+    if (disc >= 0.0) return -std::atan((v2 - std::sqrt(disc)) / (g * d));
+    return -kPi / 4.0;                                   // 닿지 않는 거리: 가장 멀리 가는 각도
+  }
+  return -std::atan2(dz, d);
+}
+
+// --- 시작과 끝 -----------------------------------------------------------------
+
+void Mission::start(int floor, Vec2 pos, double time) {
+  now_ = time;
+  pos_ = pos;
+  floor_ = floor;
+  objects_.clear();
+  events_.clear();
+  target_ = -1;
+  recover_count_ = 0;
+  paused_ = false;
+  for (auto& [f, fd] : floors_) {
+    (void)f;
+    fd.done_emitted = false;
+    fd.ordered = false;
+    for (Viewpoint& v : fd.vps) v.state = 0;
+  }
+  emit(EventType::MissionStart, floor_, 0, pos_);
+  enter_floor();
+}
+
+void Mission::set_paused(bool paused) {
+  if (paused_ && !paused) {
+    replan_ = true;                      // 그동안 다른 곳으로 옮겨졌을 수 있다
+    stuck_t0_ = now_;
+  }
+  paused_ = paused;
+}
+
+void Mission::fail() {
+  emit(EventType::Failed, floor_, 0, pos_);
+  state_ = State::Failed;
+  follower_.clear();
+}
+
+bool Mission::on_stairs() const {
+  return (state_ == State::Stairs || state_ == State::Return) && phase_ == kOnStairs;
+}
+
+// --- 인식 결과 받기 --------------------------------------------------------------
+
+Object* Mission::find(int id) {
+  for (Object& o : objects_) {
+    if (o.id == id) return &o;
+  }
+  return nullptr;
+}
+
+Object* Mission::associate(const Detection& d) {
+  Object* best = nullptr;
+  double best_d = association_radius(d.kind);
+  for (Object& o : objects_) {
+    if (o.kind != d.kind || o.floor != floor_) continue;
+    const double dd = dist(o.pos, {d.x, d.y});
+    if (dd < best_d) {
+      best_d = dd;
+      best = &o;
+    }
+  }
+  return best;
+}
+
+void Mission::set_keepout(Object& o) {
+  if (o.kind == Kind::Smoke) return;
+  GridMap& map = floors_[o.floor].map;
+  if (!map.valid()) return;
+  if (o.keepout >= 0) map.remove_keepout(o.keepout);
+  const double margin = o.kind == Kind::Fire ? cfg_.fire_margin : cfg_.person_margin;
+  o.keepout = map.add_keepout(o.pos, o.size + margin);
+  o.keepout_pos = o.pos;
+  replan_ = true;
+}
+
+void Mission::clear_keepout(Object& o) {
+  if (o.keepout < 0) return;
+  floors_[o.floor].map.remove_keepout(o.keepout);
+  o.keepout = -1;
+  replan_ = true;
+}
+
+void Mission::absorb(const Input& in) {
+  for (int i = 0; i < in.n_det; ++i) {
+    const Detection& d = in.det[i];
+    Object* o = associate(d);
+    if (o == nullptr) {
+      Object n;
+      n.id = next_id_++;
+      n.kind = d.kind;
+      n.floor = floor_;
+      n.pos = {d.x, d.y};
+      n.z = d.z;
+      n.size = d.size;
+      n.first_seen = n.last_seen = now_;
+      n.hits = 1;
+      set_keepout(n);
+      objects_.push_back(n);
+      emit(found_event(d.kind), floor_, n.id, n.pos);
+      continue;
+    }
+    o->last_seen = now_;
+    o->hits = std::min(o->hits + 1, 10);                 // 처음 몇 번은 평균을 내며 위치를 다듬는다
+    const double w = 1.0 / o->hits;
+    o->pos = o->pos + (Vec2{d.x, d.y} - o->pos) * w;
+    o->z += (d.z - o->z) * w;
+    o->size = std::max(o->size, d.size);
+    if (o->kind == Kind::Fire && o->status == Status::Extinguished) {
+      if (++o->reseen >= 3) {                            // 꺼졌다고 본 불이 다시 보인다
+        o->status = Status::Active;
+        o->reseen = 0;
+        o->tries = 0;
+        set_keepout(*o);
+        emit(EventType::Reignite, o->floor, o->id, o->pos);
+      }
+    } else if (o->keepout >= 0 && dist(o->pos, o->keepout_pos) > 0.25) {
+      set_keepout(*o);
+    }
+  }
+}
+
+Object* Mission::pick_fire() {
+  Object* best = nullptr;
+  for (Object& o : objects_) {
+    if (o.kind != Kind::Fire || o.floor != floor_ || o.status != Status::Active) continue;
+    if (best == nullptr || dist(o.pos, pos_) < dist(best->pos, pos_)) best = &o;
+  }
+  return best;
+}
+
+// --- 걷기 ----------------------------------------------------------------------
+
+bool Mission::go_to(Vec2 goal, double reach) {
+  const GridMap& map = floors_[floor_].map;
+  std::vector<Vec2> path;
+  if (!plan(map, pos_, goal, plan_, path)) return false;
+  FollowParams fp;
+  fp.speed = cfg_.walk_speed;
+  fp.reach = reach;
+  follower_.set_path(std::move(path), fp);
+  goal_ = goal;
+  stuck_pos_ = pos_;
+  stuck_yaw_ = yaw_;
+  stuck_t0_ = now_;
+  return true;
+}
+
+void Mission::enter_floor() {
+  FloorData& fd = floors_[floor_];
+  std::vector<Vec2> pts;
+  for (const Viewpoint& v : fd.vps) pts.push_back(v.pos);
+  Vec2 end = a_foot_;
+  if (floor_ >= cfg_.top_floor) end = !cfg_.return_home ? pos_ : (floor_ > 1 ? b_foot_ : home_);
+  std::vector<int> unreachable;
+  fd.order = visit_order(fd.map, pos_, end, pts, plan_, &unreachable);
+  fd.ordered = true;
+  emit(EventType::FloorStart, floor_, 0, pos_);
+  for (int i : unreachable) {
+    fd.vps[i].state = 2;
+    emit(EventType::ViewpointSkipped, floor_, i, fd.vps[i].pos);
+  }
+  state_ = State::Search;
+  have_goal_ = false;
+  replan_ = false;
+  recover_count_ = 0;
+}
+
+void Mission::finish_floor() {
+  FloorData& fd = floors_[floor_];
+  if (!fd.done_emitted) {
+    emit(EventType::FloorDone, floor_, 0, pos_);
+    fd.done_emitted = true;
+  }
+  have_goal_ = false;
+  if (floor_ >= cfg_.top_floor) {
+    if (cfg_.return_home) {
+      begin_return();
+    } else {
+      emit(EventType::MissionDone, floor_, 0, pos_);
+      state_ = State::Done;
+      follower_.clear();
+    }
+    return;
+  }
+  state_ = State::Stairs;
+  phase_ = kNavFoot;
+}
+
+void Mission::skip_viewpoint() {
+  FloorData& fd = floors_[floor_];
+  if (vp_ >= 0 && vp_ < static_cast<int>(fd.vps.size())) {
+    fd.vps[vp_].state = 2;
+    emit(EventType::ViewpointSkipped, floor_, vp_, fd.vps[vp_].pos);
+  }
+  have_goal_ = false;
+  recover_count_ = 0;
+}
+
+Command Mission::do_search() {
+  FloorData& fd = floors_[floor_];
+  if (Object* fire = pick_fire()) {
+    begin_approach(*fire);
+    return {};
+  }
+  if (!have_goal_) {
+    vp_ = -1;
+    for (int i : fd.order) {
+      if (fd.vps[i].state == 0) {
+        vp_ = i;
+        break;
+      }
+    }
+    if (vp_ < 0) {
+      finish_floor();
+      return {};
+    }
+    if (!go_to(fd.vps[vp_].pos, kViewpointReach)) {
+      skip_viewpoint();
+      return {};
+    }
+    have_goal_ = true;
+    replan_ = false;
+  } else if (replan_) {
+    replan_ = false;
+    if (!go_to(fd.vps[vp_].pos, kViewpointReach)) {
+      skip_viewpoint();
+      return {};
+    }
+  }
+  const Command cmd = follower_.update(pos_, yaw_);
+  if (follower_.done()) {
+    have_goal_ = false;
+    recover_count_ = 0;
+    if (fd.vps[vp_].scan) {
+      begin_scan();
+    } else {
+      fd.vps[vp_].state = 1;
+    }
+    return {};
+  }
+  return cmd;
+}
+
+void Mission::begin_scan() {
+  state_ = State::Scan;
+  scan_accum_ = 0.0;
+  scan_prev_yaw_ = yaw_;
+  scan_t0_ = now_;
+}
+
+Command Mission::do_scan() {
+  if (Object* fire = pick_fire()) {       // 둘러보다 불을 보면 먼저 끈다. 끄고 나서 이 자리로 돌아와 다시 둘러본다
+    begin_approach(*fire);
+    return {};
+  }
+  scan_accum_ += std::fabs(wrap(yaw_ - scan_prev_yaw_));
+  scan_prev_yaw_ = yaw_;
+  if (scan_accum_ >= cfg_.scan_angle || now_ - scan_t0_ > 3.0 * cfg_.scan_angle / cfg_.turn_rate + 5.0) {
+    floors_[floor_].vps[vp_].state = 1;
+    state_ = State::Search;
+    have_goal_ = false;
+    return {};
+  }
+  Command cmd;
+  cmd.wz = cfg_.turn_rate;
+  return cmd;
+}
+
+// --- 불 끄기 -------------------------------------------------------------------
+
+bool Mission::pick_standoff(const Object& fire, Vec2& out) const {
+  const GridMap& map = floors_.at(floor_).map;
+  const Flood fl = flood(map, pos_, plan_);
+  if (fl.start < 0) return false;
+  double best = 1e18;
+  bool found = false;
+  const double radii[] = {0.0, 0.4, -0.4, 0.8, -0.7};
+  for (double dr : radii) {
+    const double r = cfg_.standoff + dr;
+    if (r < fire.size + cfg_.fire_margin + cfg_.robot_radius + 0.1) continue;
+    for (int k = 0; k < 24; ++k) {
+      const double a = k * (2.0 * kPi / 24.0);
+      const Vec2 p = fire.pos + Vec2{std::cos(a), std::sin(a)} * r;
+      int ix, iy;
+      if (!map.to_cell(p, ix, iy)) continue;
+      const int idx = map.index(ix, iy);
+      if (!fl.reached(idx)) continue;
+      if (!map.sight(p, fire.pos, fire.size + 0.15)) continue;
+      double score = fl.cost[idx] + 2.0 * std::fabs(dr);
+      if (avoid_ && dist(p, avoid_pos_) < 1.0) score += 50.0;     // 방금 불이 안 보였던 자리는 피한다
+      if (score < best) {
+        best = score;
+        out = p;
+        found = true;
+      }
+    }
+  }
+  return found;
+}
+
+void Mission::begin_approach(Object& fire) {
+  target_ = fire.id;
+  Vec2 stand;
+  if (!pick_standoff(fire, stand) || !go_to(stand, kStandReach)) {
+    give_up(fire);
+    return;
+  }
+  state_ = State::Approach;
+  have_goal_ = true;
+  replan_ = false;
+}
+
+Command Mission::do_approach() {
+  Object* fire = find(target_);
+  if (fire == nullptr || fire->status != Status::Active) {
+    state_ = State::Search;
+    have_goal_ = false;
+    return {};
+  }
+  if (replan_) {
+    replan_ = false;
+    Vec2 stand;
+    if (!pick_standoff(*fire, stand) || !go_to(stand, kStandReach)) {
+      give_up(*fire);
+      return {};
+    }
+  }
+  const Command cmd = follower_.update(pos_, yaw_);
+  if (follower_.done()) {
+    begin_extinguish(*fire);
+    return {};
+  }
+  return cmd;
+}
+
+void Mission::begin_extinguish(Object& fire) {
+  state_ = State::Extinguish;
+  ext_t0_ = now_;
+  ext_seen_ = false;
+  ext_missing_ = 0;
+  recover_count_ = 0;
+  follower_.clear();
+  emit(EventType::ExtinguishStart, fire.floor, fire.id, fire.pos);
+}
+
+Command Mission::do_extinguish(const Input& in, Output& out) {
+  Object* fire = find(target_);
+  if (fire == nullptr || fire->status != Status::Active) {
+    state_ = State::Search;
+    have_goal_ = false;
+    return {};
+  }
+  const Vec2 d = fire->pos - pos_;
+  const double err = wrap(std::atan2(d.y, d.x) - yaw_);
+  Command cmd;
+  cmd.wz = clamp(2.0 * err, -cfg_.turn_rate, cfg_.turn_rate);
+  out.pan = clamp(err, -2.5, 2.5);                       // 몸이 다 돌기 전에 포신이 먼저 향한다
+  out.tilt = clamp(aim_tilt(norm(d), fire->z - (z_ + cfg_.nozzle_height), cfg_.water_speed), -1.0, 0.5);
+  out.spray = std::fabs(err) < 0.35;
+
+  if (in.det_fresh) {
+    if (fire->last_seen >= now_ - 1e-6) {
+      ext_seen_ = true;
+      ext_missing_ = 0;
+    } else if (std::fabs(err) < 0.3) {
+      ++ext_missing_;
+    }
+  }
+  if (ext_seen_ && ext_missing_ >= 3 && now_ - fire->last_seen >= cfg_.fire_gone_time) {
+    fire_out(*fire);
+    return {};
+  }
+  if (!ext_seen_ && now_ - ext_t0_ > cfg_.acquire_time) {
+    // 이 자리에서는 불이 보이지 않는다: 다른 자리를 찾는다
+    if (++fire->tries >= 3) {
+      give_up(*fire);
+    } else {
+      avoid_ = true;
+      avoid_pos_ = pos_;
+      begin_approach(*fire);
+      avoid_ = false;
+    }
+    return {};
+  }
+  if (now_ - ext_t0_ > cfg_.extinguish_timeout) {
+    give_up(*fire);
+    return {};
+  }
+  return cmd;
+}
+
+void Mission::fire_out(Object& fire) {
+  fire.status = Status::Extinguished;
+  fire.reseen = 0;
+  clear_keepout(fire);
+  emit(EventType::FireOut, fire.floor, fire.id, fire.pos);
+  target_ = -1;
+  state_ = State::Search;
+  have_goal_ = false;
+}
+
+void Mission::give_up(Object& fire) {
+  fire.status = Status::GaveUp;                          // 접근 금지 구역은 그대로 둔다
+  emit(EventType::FireGiveUp, fire.floor, fire.id, fire.pos);
+  target_ = -1;
+  state_ = State::Search;
+  have_goal_ = false;
+}
+
+// --- 계단과 복귀 ----------------------------------------------------------------
+
+Command Mission::do_stairs() {
+  if (phase_ == kNavFoot) {
+    if (Object* fire = pick_fire()) {
+      begin_approach(*fire);
+      return {};
+    }
+    if (!have_goal_ || replan_) {
+      replan_ = false;
+      if (!go_to(a_foot_, kStairFootReach)) {
+        fail();
+        return {};
+      }
+      have_goal_ = true;
+    }
+    const Command cmd = follower_.update(pos_, yaw_);
+    if (follower_.done()) {
+      FollowParams fp;
+      fp.waypoints = true;
+      fp.speed = cfg_.stair_speed;
+      fp.reach = 0.35;
+      follower_.set_path({a_foot_, a_top_, b_top_, b_foot_}, fp);
+      phase_ = kOnStairs;
+      have_goal_ = false;
+      stairs_t0_ = now_;
+      emit(EventType::StairsStart, floor_, 0, pos_);
+    }
+    return cmd;
+  }
+  const Command cmd = follower_.update(pos_, yaw_);
+  if (follower_.done()) {
+    floor_ += 1;
+    emit(EventType::StairsDone, floor_, 0, pos_);
+    enter_floor();
+    return {};
+  }
+  if (now_ - stairs_t0_ > cfg_.stairs_timeout) fail();
+  return cmd;
+}
+
+void Mission::begin_return() {
+  emit(EventType::ReturnStart, floor_, 0, pos_);
+  state_ = State::Return;
+  have_goal_ = false;
+  phase_ = floor_ > 1 ? kNavFoot : kNavHome;
+}
+
+Command Mission::do_return() {
+  if (phase_ == kNavFoot) {
+    if (!have_goal_ || replan_) {
+      replan_ = false;
+      if (!go_to(b_foot_, kStairFootReach)) {
+        fail();
+        return {};
+      }
+      have_goal_ = true;
+    }
+    const Command cmd = follower_.update(pos_, yaw_);
+    if (follower_.done()) {
+      std::vector<Vec2> route;
+      for (int f = floor_; f > 1; --f) {
+        route.insert(route.end(), {b_foot_, b_top_, a_top_, a_foot_});
+      }
+      FollowParams fp;
+      fp.waypoints = true;
+      fp.speed = cfg_.stair_speed;
+      fp.reach = 0.35;
+      follower_.set_path(std::move(route), fp);
+      phase_ = kOnStairs;
+      have_goal_ = false;
+      stairs_from_ = floor_;
+      stairs_t0_ = now_;
+      emit(EventType::StairsStart, floor_, 0, pos_);
+    }
+    return cmd;
+  }
+  if (phase_ == kOnStairs) {
+    const Command cmd = follower_.update(pos_, yaw_);
+    const int arrived = follower_.done() ? 1 : std::max(1, stairs_from_ - follower_.index() / 4);
+    while (floor_ > arrived) {
+      floor_ -= 1;
+      emit(EventType::StairsDone, floor_, 0, pos_);
+      stairs_t0_ = now_;
+    }
+    if (follower_.done()) {
+      phase_ = kNavHome;
+      have_goal_ = false;
+      return {};
+    }
+    if (now_ - stairs_t0_ > cfg_.stairs_timeout) fail();
+    return cmd;
+  }
+  if (!have_goal_ || replan_) {
+    replan_ = false;
+    if (!go_to(home_, kViewpointReach)) {
+      fail();
+      return {};
+    }
+    have_goal_ = true;
+  }
+  const Command cmd = follower_.update(pos_, yaw_);
+  if (follower_.done()) {
+    emit(EventType::MissionDone, floor_, 0, pos_);
+    state_ = State::Done;
+    follower_.clear();
+    return {};
+  }
+  return cmd;
+}
+
+// --- 묶였을 때 ------------------------------------------------------------------
+
+void Mission::check_stuck(const Command& cmd) {
+  const bool moving = std::fabs(cmd.vx) > 0.05 || std::fabs(cmd.vy) > 0.05 || std::fabs(cmd.wz) > 0.1;
+  if (!moving || dist(pos_, stuck_pos_) > 0.15 || std::fabs(wrap(yaw_ - stuck_yaw_)) > 0.3) {
+    stuck_pos_ = pos_;
+    stuck_yaw_ = yaw_;
+    stuck_t0_ = now_;
+    return;
+  }
+  if (now_ - stuck_t0_ > cfg_.stuck_time) begin_recover();
+}
+
+void Mission::begin_recover() {
+  emit(EventType::Stuck, floor_, 0, pos_);
+  if (++recover_count_ > 3) {
+    // 같은 목표에서 여러 번 묶였다: 그 목표를 버린다
+    recover_count_ = 0;
+    if (state_ == State::Search) {
+      skip_viewpoint();
+    } else if (state_ == State::Approach) {
+      if (Object* fire = find(target_)) give_up(*fire);
+    } else {
+      fail();
+    }
+    return;
+  }
+  resume_ = state_;
+  state_ = State::Recover;
+  recover_until_ = now_ + 1.5;
+}
+
+Command Mission::do_recover() {
+  if (now_ >= recover_until_) {
+    state_ = resume_;
+    replan_ = true;
+    stuck_pos_ = pos_;
+    stuck_yaw_ = yaw_;
+    stuck_t0_ = now_;
+    return {};
+  }
+  Command cmd;
+  cmd.vx = -0.25;
+  return cmd;
+}
+
+// --- 한 틱 ---------------------------------------------------------------------
+
+Output Mission::step(const Input& in) {
+  now_ = in.time;
+  pos_ = {in.x, in.y};
+  yaw_ = in.yaw;
+  z_ = in.z;
+  Output out;
+  const bool active = state_ != State::Idle && state_ != State::Done && state_ != State::Failed;
+  if (active && in.up_z < cfg_.fall_up_z) {
+    emit(EventType::Fell, floor_, 0, pos_);
+    fail();
+  }
+  if (active && state_ != State::Failed && !paused_) {
+    if (in.det_fresh && !on_stairs()) absorb(in);
+    const State before = state_;
+    Command cmd;
+    switch (state_) {
+      case State::Search: cmd = do_search(); break;
+      case State::Scan: cmd = do_scan(); break;
+      case State::Approach: cmd = do_approach(); break;
+      case State::Extinguish: cmd = do_extinguish(in, out); break;
+      case State::Stairs: cmd = do_stairs(); break;
+      case State::Return: cmd = do_return(); break;
+      case State::Recover: cmd = do_recover(); break;
+      default: break;
+    }
+    const bool walking = before == state_ && !on_stairs() &&
+                         (state_ == State::Search || state_ == State::Approach || state_ == State::Stairs ||
+                          state_ == State::Return);
+    if (walking) check_stuck(cmd);
+    if (state_ == State::Recover && before != State::Recover) cmd = {};
+    out.cmd = cmd;
+  }
+  out.state = state_;
+  out.floor = floor_;
+  out.target = target_;
+  out.goal = goal_;
+  auto it = floors_.find(floor_);
+  if (it != floors_.end()) {
+    out.viewpoints_total = static_cast<int>(it->second.vps.size());
+    for (const Viewpoint& v : it->second.vps) out.viewpoints_done += v.state != 0 ? 1 : 0;
+  }
+  return out;
+}
+
+}  // namespace hotdog

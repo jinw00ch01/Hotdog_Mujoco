@@ -10,12 +10,15 @@
     python scripts/view.py --fast          # 천장등 그림자를 꺼서 더 빠르게
     python scripts/view.py --classic       # 예전 MuJoCo 기본 뷰어(고전 OpenGL)로 보기
     python scripts/view.py --stand         # 학습한 보행 정책 대신 제자리 서 있기 제어기
+    python scripts/view.py --mission       # 수색 · 진압 임무를 바로 시작 (--view chase 와 함께 보면 좋다)
 
 조작: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 를 누르면 위아래), 휠 확대/축소.
 키: 1~9, 0 로봇을 그 층으로 (0 은 10층) · PageUp/PageDown 한 층 위/아래 · E 출입구 앞 · S 1층 계단 앞
     C 시점 바꾸기 (자유 → 추적 → Body) · F 로봇 따라가기 · L 라이다 점 켜고 끄기 · Esc 종료
 걷기 (policies/walk.npz 가 있을 때): 방향키 ↑↓ 앞뒤, ←→ 제자리 회전, Shift+←→ 옆걸음, 누르는 동안만 움직인다.
     U 계단으로 한 층 올라가기 · D 한 층 내려가기 (계단 앞에서 누른다, 방향키를 누르면 멈춘다)
+임무: M 을 누르면 지금 있는 층부터 수색 · 진압 임무를 시작한다. 다시 누르면 잠깐 멈추고, 또 누르면 이어 간다.
+    방향키를 누르면 임무가 멈추고 직접 조종한다. 로봇을 다른 곳으로 옮기면(숫자 키 등) 임무는 끝난다.
     기본 뷰어(--classic)에서는 방향키를 누를 때마다 속도가 조금씩 바뀌고 End 키로 멈춘다.
 """
 
@@ -56,6 +59,8 @@ class Simulation:
             self.controller.command[:] = [float(v) for v in args.command.split(",")]
         self.walking = isinstance(self.controller, WalkController)
         self.route: RouteFollower | None = None
+        self.mission = None                     # MissionRunner (임무를 시작하면 만든다)
+        self.mission_paused = False
         self.animator = HazardAnimator(self.model, self.scene.scenario)
         self.spawns = spawn_points(self.scene.cfg)
         self.show_lidar = args.lidar
@@ -77,10 +82,44 @@ class Simulation:
             self.scene.reset(name)
             if self.walking:
                 self.controller.reset()
+                self.controller.command[:] = 0.0
             self.route = None
+            if self.mission is not None:
+                print("로봇을 옮겨서 임무를 끝냅니다.", flush=True)
+                self.mission = None
             self.rebase()
             return True
         return False
+
+    def toggle_mission(self):
+        """임무 시작 / 잠깐 멈춤 / 이어 가기."""
+        if not self.walking:
+            print("임무에는 보행 정책이 필요합니다.", flush=True)
+            return
+        if self.mission is None or self.mission.finished:
+            from hotdog.mission.runner import MissionRunner
+
+            self.route = None
+            if self.mission is not None:        # 다시 시작: 꺼진 불을 되살린다
+                self.mission.fires.reset()
+            self.mission = MissionRunner(self.scene, controller=self.controller, animator=self.animator)
+            self.mission.start()
+            self.mission_paused = False
+            self.rebase()
+        else:
+            self.pause_mission(not self.mission_paused)
+
+    def pause_mission(self, paused: bool):
+        if self.mission is None or self.mission.finished or paused == self.mission_paused:
+            return
+        self.mission_paused = paused
+        self.mission.set_paused(paused)
+        self.controller.command[:] = 0.0
+        print("임무를 잠깐 멈춥니다 (M 으로 이어 가기)." if paused else "임무를 이어 갑니다.", flush=True)
+
+    @property
+    def mission_active(self) -> bool:
+        return self.mission is not None and not self.mission_paused and not self.mission.finished
 
     def key_spawn(self, char: str):
         """키 글자에 해당하는 시작 위치 이름 (없으면 None)."""
@@ -116,8 +155,11 @@ class Simulation:
                 self.route = None
                 print(f"도착: {self.floor}층", flush=True)
         while d.time - self.sim0 < time.time() - self.wall0 and steps < 50:
-            self.controller.step(d)
-            mujoco.mj_step(m, d)
+            if self.mission is not None and not self.mission_paused:
+                self.mission.step()             # 임무 상태기계가 속도 명령과 물대포를 정한다
+            else:
+                self.controller.step(d)
+                mujoco.mj_step(m, d)
             steps += 1
         if steps == 50:                         # 너무 밀렸으면 따라잡으려 하지 않는다
             self.rebase()
@@ -177,6 +219,9 @@ def run_filament(args):
             sim.show_lidar = not sim.show_lidar
         elif key in (glfw.KEY_UP, glfw.KEY_DOWN, glfw.KEY_LEFT, glfw.KEY_RIGHT):
             sim.route = None                    # 걷기 명령은 아래에서 누르고 있는 동안 읽는다
+            sim.pause_mission(True)
+        elif key == glfw.KEY_M:
+            sim.toggle_mission()
         elif key in (glfw.KEY_U, glfw.KEY_D):
             sim.climb(up=key == glfw.KEY_U)
         else:
@@ -213,7 +258,10 @@ def run_filament(args):
     start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
     help_text = "1-9,0 floor   PgUp/PgDn   E entrance   S stairs   C view   F follow   L lidar   Esc quit"
     if sim.walking:
-        help_text = "arrows walk/turn   Shift+arrows side step   U/D stairs up/down   " + help_text
+        help_text = "arrows walk/turn   Shift+arrows side step   U/D stairs   M mission   " + help_text
+    state_names = ["IDLE", "SEARCH", "SCAN", "APPROACH", "EXTINGUISH", "STAIRS", "RETURN", "DONE", "FAILED", "RECOVER"]
+    if args.mission:
+        sim.toggle_mission()
     shadows = None if args.fast else LampShadows(model)
     cmd = sim.controller.command if sim.walking else None
     fixed_cmd = cmd.copy() if cmd is not None else None     # --command 로 준 값 (방향키를 놓으면 이 값)
@@ -221,7 +269,7 @@ def run_filament(args):
     while not glfw.window_should_close(window) and not state["quit"]:
         now = time.time()
         dt, last_t = min(now - last_t, 0.1), now
-        if cmd is not None and sim.route is None:   # 누르고 있는 방향키로 속도 명령, 부드럽게 바꾼다
+        if cmd is not None and sim.route is None and not sim.mission_active:   # 누르고 있는 방향키로 속도 명령
             held = lambda k: glfw.get_key(window, k) == glfw.PRESS
             shift = held(glfw.KEY_LEFT_SHIFT) or held(glfw.KEY_RIGHT_SHIFT)
             want = fixed_cmd.copy()
@@ -249,8 +297,18 @@ def run_filament(args):
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,
                                help_text, f"{fps:4.0f} fps", context)
             walk = f"   cmd {cmd[0]:+.1f} {cmd[1]:+.1f} m/s {cmd[2]:+.1f} rad/s" if cmd is not None else ""
+            mission = ""
+            if sim.mission is not None:
+                from hotdog.mission import core
+
+                objs = sim.mission.core.objects()
+                fires = [o for o in objs if o.kind == core.FIRE]
+                mission = (f"\nMISSION {'PAUSED' if sim.mission_paused else state_names[sim.mission.state]}"
+                           f"   fires out {sum(o.status == core.EXTINGUISHED for o in fires)}/{len(fires)}"
+                           f"   people found {sum(o.kind == core.PERSON for o in objs)}"
+                           f"   t {data.time:.0f} s")
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT, viewport,
-                               f"{labels[state['view']]}   {sim.floor}F{walk}", "", context)
+                               f"{labels[state['view']]}   {sim.floor}F{walk}{mission}", "", context)
             glfw.swap_buffers(window)
         glfw.poll_events()
         frames += 1
@@ -279,6 +337,8 @@ def run_classic(args):
                                     np.array(rgba, dtype=np.float32))
                 scn.ngeom += 1
 
+    if args.mission:
+        sim.toggle_mission()
     with mujoco.viewer.launch_passive(model, data, key_callback=lambda key: pending.append(key)) as viewer:
         viewer.cam.lookat[:] = robot.base_pos(data)
         viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = 6.0, 120, -20
@@ -320,6 +380,7 @@ def main():
     ap.add_argument("--classic", action="store_true", help="MuJoCo 기본 뷰어(고전 OpenGL 렌더러)")
     ap.add_argument("--stand", action="store_true", help="보행 정책을 쓰지 않고 제자리에 서 있기만")
     ap.add_argument("--command", default="0,0,0", help="처음 속도 명령 '앞,옆,회전' (m/s, m/s, rad/s)")
+    ap.add_argument("--mission", action="store_true", help="수색 · 진압 임무를 바로 시작 (뷰어 안에서는 M 키)")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--duration", type=float, default=0.0, help="초. 0 이면 창을 닫을 때까지")

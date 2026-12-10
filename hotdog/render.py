@@ -6,6 +6,9 @@ MuJoCo 4 의 mujoco.mjrf 를 쓴다. 고전 OpenGL 렌더러(mujoco.Renderer)와
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 import mujoco
 import numpy as np
 from mujoco import mjrf
@@ -80,3 +83,33 @@ def free_camera(lookat, distance: float, azimuth: float, elevation: float) -> mu
     cam.lookat[:] = lookat
     cam.distance, cam.azimuth, cam.elevation = distance, azimuth, elevation
     return cam
+
+
+class ChaseVideo:
+    """추적 카메라 영상을 mp4 로 저장한다 (ffmpeg 필요). 물리 스텝마다 maybe_frame(data) 를 부른다.
+
+    speed 가 4 면 모의 시간 4 초가 영상 1 초가 된다 (빨리 감기).
+    """
+
+    def __init__(self, scene, path: Path | str, width: int = 960, height: int = 540, fps: int = 30,
+                 camera: str | None = None, speed: float = 1.0):
+        self.scene, self.fps, self.speed = scene, fps, speed
+        self.camera = camera or scene.chase.name
+        self.renderer = FilamentRenderer(scene.model, width, height)
+        self.proc = subprocess.Popen(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
+             "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", str(path)],
+            stdin=subprocess.PIPE)
+        self.next_t = 0.0
+
+    def maybe_frame(self, data: mujoco.MjData):
+        if data.time + 1e-9 < self.next_t:
+            return
+        self.next_t += self.speed / self.fps
+        self.scene.chase.update(data)
+        self.proc.stdin.write(self.renderer.render(data, self.camera).tobytes())
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait()
+        self.renderer.close()

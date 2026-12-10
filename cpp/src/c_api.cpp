@@ -1,0 +1,202 @@
+#include "hotdog/c_api.h"
+
+#include <algorithm>
+#include <vector>
+
+#include "hotdog/mission.hpp"
+
+using namespace hotdog;
+
+struct hd_mission {
+  Mission mission;
+  explicit hd_mission(const MissionConfig& cfg) : mission(cfg) {}
+};
+
+namespace {
+
+MissionConfig to_config(const hd_config& c) {
+  MissionConfig m;
+  m.floors = c.floors;
+  m.top_floor = c.top_floor;
+  m.return_home = c.return_home != 0;
+  m.walk_speed = c.walk_speed;
+  m.stair_speed = c.stair_speed;
+  m.turn_rate = c.turn_rate;
+  m.robot_radius = c.robot_radius;
+  m.standoff = c.standoff;
+  m.fire_margin = c.fire_margin;
+  m.person_margin = c.person_margin;
+  m.scan_angle = c.scan_angle;
+  m.acquire_time = c.acquire_time;
+  m.fire_gone_time = c.fire_gone_time;
+  m.extinguish_timeout = c.extinguish_timeout;
+  m.stairs_timeout = c.stairs_timeout;
+  m.stuck_time = c.stuck_time;
+  m.nozzle_height = c.nozzle_height;
+  m.water_speed = c.water_speed;
+  m.fall_up_z = c.fall_up_z;
+  return m;
+}
+
+}  // namespace
+
+extern "C" {
+
+int hd_abi_version(void) { return HD_ABI_VERSION; }
+
+int hd_sizeof(int which) {
+  switch (which) {
+    case 0: return sizeof(hd_config);
+    case 1: return sizeof(hd_detection);
+    case 2: return sizeof(hd_input);
+    case 3: return sizeof(hd_output);
+    case 4: return sizeof(hd_object);
+    case 5: return sizeof(hd_event);
+    case 6: return sizeof(hd_viewpoint);
+    default: return 0;
+  }
+}
+
+void hd_default_config(hd_config* c) {
+  const MissionConfig m;
+  c->floors = m.floors;
+  c->top_floor = m.top_floor;
+  c->return_home = m.return_home ? 1 : 0;
+  c->reserved = 0;
+  c->walk_speed = m.walk_speed;
+  c->stair_speed = m.stair_speed;
+  c->turn_rate = m.turn_rate;
+  c->robot_radius = m.robot_radius;
+  c->standoff = m.standoff;
+  c->fire_margin = m.fire_margin;
+  c->person_margin = m.person_margin;
+  c->scan_angle = m.scan_angle;
+  c->acquire_time = m.acquire_time;
+  c->fire_gone_time = m.fire_gone_time;
+  c->extinguish_timeout = m.extinguish_timeout;
+  c->stairs_timeout = m.stairs_timeout;
+  c->stuck_time = m.stuck_time;
+  c->nozzle_height = m.nozzle_height;
+  c->water_speed = m.water_speed;
+  c->fall_up_z = m.fall_up_z;
+}
+
+hd_mission* hd_mission_create(const hd_config* cfg) { return new hd_mission(to_config(*cfg)); }
+
+void hd_mission_destroy(hd_mission* m) { delete m; }
+
+void hd_mission_set_floor_map(hd_mission* m, int floor, int nx, int ny, double res, double x0, double y0,
+                              const uint8_t* occ, const uint8_t* high) {
+  m->mission.set_floor_map(floor, GridMap(nx, ny, res, x0, y0, occ, high));
+}
+
+void hd_mission_set_viewpoints(hd_mission* m, int floor, const hd_viewpoint* pts, int n) {
+  std::vector<Viewpoint> v;
+  for (int i = 0; i < n; ++i) v.push_back({{pts[i].x, pts[i].y}, pts[i].scan != 0, 0});
+  m->mission.set_viewpoints(floor, v);
+}
+
+void hd_mission_set_stairs(hd_mission* m, const double* xy) {
+  m->mission.set_stairs({xy[0], xy[1]}, {xy[2], xy[3]}, {xy[4], xy[5]}, {xy[6], xy[7]});
+}
+
+void hd_mission_set_home(hd_mission* m, double x, double y) { m->mission.set_home({x, y}); }
+
+void hd_mission_start(hd_mission* m, int floor, double x, double y, double time) {
+  m->mission.start(floor, {x, y}, time);
+}
+
+void hd_mission_set_paused(hd_mission* m, int paused) { m->mission.set_paused(paused != 0); }
+
+void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out) {
+  std::vector<Detection> det;
+  for (int i = 0; i < in->n_det; ++i) {
+    const hd_detection& d = in->det[i];
+    det.push_back({static_cast<Kind>(d.kind), d.x, d.y, d.z, d.size});
+  }
+  Input input;
+  input.time = in->time;
+  input.x = in->x;
+  input.y = in->y;
+  input.z = in->z;
+  input.yaw = in->yaw;
+  input.up_z = in->up_z;
+  input.det = det.data();
+  input.n_det = static_cast<int>(det.size());
+  input.det_fresh = in->det_fresh != 0;
+  const Output o = m->mission.step(input);
+  out->vx = o.cmd.vx;
+  out->vy = o.cmd.vy;
+  out->wz = o.cmd.wz;
+  out->pan = o.pan;
+  out->tilt = o.tilt;
+  out->goal_x = o.goal.x;
+  out->goal_y = o.goal.y;
+  out->spray = o.spray ? 1 : 0;
+  out->state = static_cast<int>(o.state);
+  out->floor = o.floor;
+  out->target = o.target;
+  out->viewpoints_done = o.viewpoints_done;
+  out->viewpoints_total = o.viewpoints_total;
+}
+
+int hd_mission_objects(hd_mission* m, hd_object* out, int max) {
+  const auto& objs = m->mission.objects();
+  const int n = std::min(max, static_cast<int>(objs.size()));
+  for (int i = 0; i < n; ++i) {
+    const Object& o = objs[i];
+    out[i] = {o.id, static_cast<int>(o.kind), o.floor, static_cast<int>(o.status),
+              o.pos.x, o.pos.y, o.z, o.size, o.first_seen, o.last_seen};
+  }
+  return static_cast<int>(objs.size());
+}
+
+int hd_mission_path(hd_mission* m, double* xy, int max_points) {
+  const auto& path = m->mission.path();
+  const int n = std::min(max_points, static_cast<int>(path.size()));
+  for (int i = 0; i < n; ++i) {
+    xy[2 * i] = path[i].x;
+    xy[2 * i + 1] = path[i].y;
+  }
+  return n;
+}
+
+int hd_mission_viewpoints(hd_mission* m, int floor, hd_viewpoint* out, int max) {
+  const auto v = m->mission.viewpoints(floor);
+  const int n = std::min(max, static_cast<int>(v.size()));
+  for (int i = 0; i < n; ++i) out[i] = {v[i].pos.x, v[i].pos.y, v[i].scan ? 1 : 0, v[i].state};
+  return n;
+}
+
+int hd_mission_poll_event(hd_mission* m, hd_event* out) {
+  Event e;
+  if (!m->mission.poll_event(e)) return 0;
+  *out = {static_cast<int>(e.type), e.floor, e.id, 0, e.x, e.y, e.time};
+  return 1;
+}
+
+int hd_mission_clearance(hd_mission* m, int floor, float* out, int n) {
+  const GridMap* map = m->mission.map(floor);
+  if (map == nullptr || !map->valid() || n < map->size()) return 0;
+  for (int i = 0; i < map->size(); ++i) out[i] = static_cast<float>(map->clearance(i));
+  return map->size();
+}
+
+int hd_plan(int nx, int ny, double res, double x0, double y0, const uint8_t* occ, double radius, double sx,
+            double sy, double gx, double gy, double* xy, int max_points) {
+  const GridMap map(nx, ny, res, x0, y0, occ);
+  PlanParams p;
+  p.radius = radius;
+  std::vector<Vec2> path;
+  if (!plan(map, {sx, sy}, {gx, gy}, p, path)) return 0;
+  const int n = std::min(max_points, static_cast<int>(path.size()));
+  for (int i = 0; i < n; ++i) {
+    xy[2 * i] = path[i].x;
+    xy[2 * i + 1] = path[i].y;
+  }
+  return n;
+}
+
+double hd_aim_tilt(double d, double dz, double water_speed) { return Mission::aim_tilt(d, dz, water_speed); }
+
+}  // extern "C"

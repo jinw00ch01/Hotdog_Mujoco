@@ -284,41 +284,67 @@ def hazards_xml(cfg: BuildingConfig, sc: Scenario) -> str:
     return "\n    ".join(chunks)
 
 
+HIDDEN_Z = -60.0      # 꺼진 불꽃은 땅속 깊이 내려 둔다 (렌더러가 크기 변화는 못 따라오므로 위치로 숨긴다)
+# 불의 세기(level, 1 → 0)가 이 값 아래로 내려가면 그 불꽃 갈래를 숨긴다. 옆으로 번진 작은 불꽃(3~7)이 먼저
+# 사라지고, 큰 바깥 불꽃(0), 가운데(1), 속불꽃(2) 순서로 꺼진다.
+FLAME_THRESHOLD = (0.3, 0.15, 0.0, 0.85, 0.75, 0.65, 0.55, 0.42)
+
+
 class HazardAnimator:
     """불꽃을 일렁이게 하고 연기를 천천히 흘린다 (보이는 것만 바꾸며 물리에는 영향이 없다).
 
     렌더러는 도형의 크기 변화를 따라오지 못하므로 위치와 빛의 세기만 바꾼다.
-    매 화면마다 update(시뮬레이션 시간) 을 부르면 된다.
+    매 화면마다 update(시뮬레이션 시간) 을 부르면 된다. set_level(불 이름, 세기) 로 불을 줄이거나 끈다.
     """
 
     def __init__(self, model, scenario: Scenario):
         self.model = model
-        self.flames, self.lights, self.puffs = [], [], []
+        self.flames, self.lights, self.puffs, self.embers = [], [], [], []
+        self.level = {f.name: 1.0 for f in scenario.fires}
         for f in scenario.fires:
             rng = _rng(f.name + "anim")
             for k in range(8):
                 gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{f.name}_flame{k}")
                 if gid >= 0:
                     self.flames.append((gid, model.geom_pos[gid].copy(), f.scale, rng.uniform(0, 6.28, 3),
-                                        rng.uniform(7, 13, 3)))
+                                        rng.uniform(7, 13, 3), f.name, FLAME_THRESHOLD[k]))
             lid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_LIGHT, f"{f.name}_light")
             if lid >= 0:
-                self.lights.append((lid, float(model.light_intensity[lid]), rng.uniform(0, 6.28, 3)))
+                self.lights.append((lid, float(model.light_intensity[lid]), rng.uniform(0, 6.28, 3), f.name))
+            gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{f.name}_ember")
+            if gid >= 0:
+                self.embers.append((gid, model.geom_pos[gid].copy(), f.name))
         for s in scenario.smokes:
             rng = _rng(s.name + "anim")
+            fire = s.name.replace("smoke", "fire")
             for k in range(9):
                 gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{s.name}_puff{k}")
                 if gid >= 0:
+                    # 앞의 세 덩이는 불에서 피어오르는 기둥이라 불이 꺼지면 함께 사라진다
                     self.puffs.append((gid, model.geom_pos[gid].copy(), rng.uniform(0, 6.28, 2),
-                                       rng.uniform(0.3, 0.8, 2)))
+                                       rng.uniform(0.3, 0.8, 2), fire if k < 3 else None))
+
+    def set_level(self, fire: str, level: float):
+        """불의 세기: 1 은 처음 그대로, 0 은 꺼짐."""
+        if fire in self.level:
+            self.level[fire] = float(np.clip(level, 0.0, 1.0))
 
     def update(self, t: float):
         m = self.model
-        for gid, base, s, ph, w in self.flames:
+        hidden = np.array([0.0, 0.0, HIDDEN_Z])
+        for gid, base, s, ph, w, fire, threshold in self.flames:
+            if self.level[fire] <= threshold:
+                m.geom_pos[gid] = base + hidden
+                continue
             wob = np.sin(w * t + ph)
             m.geom_pos[gid] = base + s * np.array([0.035 * wob[0], 0.035 * wob[1], 0.05 * abs(wob[2])])
-        for lid, base, ph in self.lights:
+        for lid, base, ph, fire in self.lights:
             flick = 0.5 * np.sin(11.0 * t + ph[0]) + 0.3 * np.sin(23.0 * t + ph[1]) + 0.2 * np.sin(5.0 * t + ph[2])
-            m.light_intensity[lid] = base * (1.0 + 0.22 * flick)
-        for gid, base, ph, w in self.puffs:
+            m.light_intensity[lid] = base * self.level[fire] * (1.0 + 0.22 * flick)
+        for gid, base, fire in self.embers:
+            m.geom_pos[gid] = base if self.level[fire] > 0.0 else base + hidden
+        for gid, base, ph, w, fire in self.puffs:
+            if fire is not None and self.level.get(fire, 1.0) <= 0.0:
+                m.geom_pos[gid] = base + hidden
+                continue
             m.geom_pos[gid] = base + np.array([0.12 * np.sin(w[0] * t + ph[0]), 0.12 * np.sin(w[1] * t + ph[1]), 0.0])
