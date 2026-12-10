@@ -14,9 +14,9 @@
 |---|---|
 | ![2층 화재](docs/images/office_fire_2f.png) | ![3층 화재](docs/images/lobby_fire_3f.png) |
 
-| 계단실 | 로봇 전방 카메라 | 복도 |
+| 추적 카메라 (Hotdog Chase) | 정면 Body 카메라 | 복도 |
 |---|---|---|
-| ![계단](docs/images/stairs.png) | ![전방 카메라](docs/images/front_cam_stairs.png) | ![복도](docs/images/corridor.png) |
+| ![추적 카메라](docs/images/chase_cam_stairs.png) | ![Body 카메라](docs/images/body_cam_stairs.png) | ![복도](docs/images/corridor.png) |
 
 | 1층 (하늘색 점은 라이다가 맞은 곳) | 2층 | 3층 |
 |---|---|---|
@@ -28,7 +28,11 @@
 - 층별 용도와 가구: 1층 편의점 · 카페 · 창고 · 사무실 · 회의실 · 관제실, 2층 사무실 · 서버실 · 회의실 · 휴게실, 3층 침실 · 거실 · 주방 · 서재 · 창고
 - 소품 36종 약 280개: 책상, 의자, 진열대, 냉장 진열장, 소파, 침대, 서버 랙, 가스통, 소화기, 잔해, 움직이는 상자 등
 - 건물 밖 거리: 도로 · 인도 · 횡단보도, 소방차, 주차 차량, 라바콘, 소화전, 가로등, 가로수, 주변 건물
-- Go2 + 물대포(팬 · 틸트 2축) + 전방 카메라 + 라이다(360도, 필요하면 여러 층) + IMU(자세 · 각속도 · 가속도)
+- Go2 + 물대포(팬 · 틸트 2축) + 라이다(360도, 필요하면 여러 층) + IMU(자세 · 각속도 · 가속도)
+- 카메라 둘, 모두 모양이 없어 화면과 다른 센서에 보이지 않는다
+  - 정면 Body 카메라 `go2/body_cam`: 몸통 앞에 붙어 앞을 본다 (인식용)
+  - 추적 카메라 `chase_cam`: 로봇 뒤 1.9 m, 위 1.05 m 에서 따라가며 로봇을 본다 (HUD 용). 몸통 기울기는 따라가지 않고,
+    방향은 부드럽게 따라가며, 벽이나 가구에 가리면 로봇 쪽으로 당겨진다
 - 불 9곳 · 연기 · 사람 7명 대역 (불꽃은 일렁이고 주위를 주황빛으로 비춘다. 아직 꺼지지는 않음)
 - 사실적인 화면: MuJoCo 4 의 Filament PBR 렌더러. 재질마다 금속성 · 거칠기, 코드로 만든 텍스처(타일 · 나무 · 카펫 ·
   콘크리트 · 아스팔트 · 보도블록 · 외벽), 해 질 녘 하늘빛, 방마다 천장등과 그림자, 가로등, 불 켜진 주변 건물 창,
@@ -47,7 +51,8 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 
 - `--spawn entrance|lobby|stairs|2f|3f` 시작 위치, 뷰어 안에서는 숫자 키 1~5
 - 마우스: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 와 함께면 위아래), 휠 확대/축소
-- 키: `C` 로봇 카메라/자유 시점, `F` 로봇 따라가기, `L` 라이다 점 켜고 끄기, `Esc` 종료
+- 키: `C` 시점 바꾸기 (자유 → 추적 카메라 → Body 카메라), `F` 로봇 따라가기, `L` 라이다 점 켜고 끄기, `Esc` 종료
+- `--view free|chase|body` 처음 시점
 - `--cutaway` 외벽을 반투명하게, `--no-hazards` 불 · 연기 · 사람 없이
 - `--lidar` 라이다가 맞은 점을 그리고 IMU 값을 1초마다 출력
 - `--fast` 천장등 그림자를 꺼서 약 2배 빠르게 (RTX 5060 노트북, 1280x720: 기본 약 30 fps, `--fast` 약 60 fps)
@@ -68,8 +73,8 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 | `hotdog/world/layout.py` | 층별 방 용도와 소품 배치 |
 | `hotdog/world/hazards.py` | 불 · 연기 · 사람 배치 (`Scenario`), 불꽃 일렁임(`HazardAnimator`) |
 | `hotdog/render.py` | Filament 오프스크린 렌더러 (미리보기, 로봇 카메라 영상) |
-| `hotdog/robot/go2.py` | Menagerie Go2 불러오기, 물대포 · 카메라 · 라이다 · IMU 부착 |
-| `hotdog/sensors/` | 라이다(`mj_multiRay`, 필요할 때만 계산) · IMU 읽기 |
+| `hotdog/robot/go2.py` | Menagerie Go2 불러오기, 물대포 · Body 카메라 · 라이다 · IMU 부착 |
+| `hotdog/sensors/` | 라이다(`mj_multiRay`, 필요할 때만 계산) · IMU 읽기 · 추적 카메라(`ChaseCamera`) |
 | `hotdog/scene.py` | 건물 + 소품 + 시나리오 + 로봇을 하나의 모델로 합치기, 시작 위치 |
 | `hotdog/control/stand.py` | 서 있기 PD 제어기 |
 | `scripts/` | 뷰어, 미리보기 렌더, Go2 받기 |

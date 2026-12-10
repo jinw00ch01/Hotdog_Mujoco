@@ -39,12 +39,16 @@ def main():
     lobby = cfg.rooms()["lobby"]
     ex = sum(cfg.entrance) / 2
     settle()
-    shot("front_cam_stairs.png", scene.robot.front_cam)
+    shot("body_cam_stairs.png", scene.robot.body_cam)
+    scene.chase.reset(data)
+    shot("chase_cam_stairs.png", scene.chase.name)
     shot("stairs.png", free_camera([cfg.stair_x0 + 0.35, cfg.size_y - 1.6, 1.3], 3.6, -8, -10))
 
     scene.reset("lobby")
     settle()
     shot("overview.png", "overview")
+    scene.chase.reset(data)
+    shot("chase_cam_lobby.png", scene.chase.name)
     shot("street.png", free_camera([ex, -1.0, 1.6], 11.0, 115, -8))
     shot("lobby.png", free_camera([ex, 5.0, 0.9], 6.0, 70, -16))
     shot("corridor.png", free_camera([8.0, cfg.size_y / 2, 1.2], 7.5, 180, -8))
