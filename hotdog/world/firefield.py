@@ -36,6 +36,17 @@ class FireField:
             return True
         return False
 
+    def set_hp(self, name: str, hp: float, time: float = 0.0) -> bool:
+        """HP 를 정한다 (물 구슬 시뮬레이션이 계산한 값). 이번에 꺼졌으면 True."""
+        was = self.burning(name)
+        self.hp[name] = float(hp)
+        if self.animator is not None:
+            self.animator.set_level(name, self.level(name))
+        if was and self.hp[name] <= 0.0:
+            self.out_time[name] = time
+            return True
+        return False
+
     def reset(self):
         self.hp = dict(self.hp0)
         self.out_time.clear()

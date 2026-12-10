@@ -1,4 +1,5 @@
 // hotdog_core 단위 시험. 시뮬레이터 없이, 평면 위를 미끄러지는 가짜 로봇으로 임무 상태기계까지 돌려 본다.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include "hotdog/grid_map.hpp"
 #include "hotdog/mission.hpp"
 #include "hotdog/planner.hpp"
+#include "hotdog/water.hpp"
 
 using namespace hotdog;
 
@@ -311,12 +313,135 @@ static void test_fall_and_aim() {
   CHECK(hd_abi_version() == HD_ABI_VERSION);
 }
 
+// 물 구슬을 steps 걸음 날린다. 처음 spray_steps 걸음 동안 쏜다. 세계는 바닥(z = 0)과, wall_x 가 0 보다 크면
+// x = wall_x 에 선 벽이다. 날고 있던 알갱이 수의 최댓값을 돌려준다.
+static int run_jet(WaterJet& jet, int steps, int spray_steps, Vec3 nozzle, Vec3 dir, double wall_x = -1.0) {
+  int most = 0;
+  for (int i = 0; i < steps; ++i) {
+    const int n = jet.begin(0.02, i < spray_steps, nozzle, dir);
+    std::vector<double> frac(static_cast<std::size_t>(n), -1.0), normal(static_cast<std::size_t>(3 * n), 0.0);
+    for (int k = 0; k < n; ++k) {
+      Vec3 a, b;
+      jet.segment(k, a, b);
+      const std::size_t j = static_cast<std::size_t>(k);
+      if (wall_x > 0.0 && a.x < wall_x && b.x >= wall_x) {
+        frac[j] = (wall_x - a.x) / (b.x - a.x);
+        normal[3 * j] = -1.0;
+      } else if (b.z < 0.0) {
+        frac[j] = a.z / (a.z - b.z);
+        normal[3 * j + 2] = 1.0;
+      }
+    }
+    jet.end(frac.data(), normal.data());
+    most = std::max(most, jet.alive());
+  }
+  return most;
+}
+
+static void test_water() {
+  std::printf("water\n");
+  // 선분이 불의 원기둥에 들어가는 곳
+  FireVolume f;
+  f.base = {3.0, 0.0, 0.0};
+  f.radius = 0.3;
+  f.height = 0.8;
+  double t = -1.0;
+  CHECK(enters({0, 0, 0.4}, {6, 0, 0.4}, f, 1.0, t) && std::fabs(t - 2.7 / 6.0) < 1e-9);
+  CHECK(!enters({0, 0, 0.4}, {6, 0, 0.4}, f, 0.4, t));                  // 벽이 먼저 막았다
+  CHECK(!enters({0, 0, 1.0}, {6, 0, 1.0}, f, 1.0, t));                  // 위로 지나간다
+  CHECK(!enters({0, 0.5, 0.4}, {6, 0.5, 0.4}, f, 1.0, t));              // 옆으로 지나간다
+  CHECK(enters({3, 0.1, 2.0}, {3, 0.1, 0.0}, f, 1.0, t) && std::fabs(t - 0.6) < 1e-9);   // 위에서 떨어진다
+  CHECK(enters({3, 0, 0.2}, {3.1, 0, 0.2}, f, 1.0, t) && t == 0.0);     // 안에서 시작한다
+
+  // 흩어짐 없이 쏜 물은 조준 계산이 말한 곳을 지난다: 표적 둘레의 작은 원기둥에 모두 맞아야 한다
+  WaterParams p;
+  p.spread = 0.0;
+  p.speed_jitter = 0.0;
+  p.steam_every = 0;
+  p.splash = 0;
+  const Vec3 nozzle{0.0, 0.0, 0.45};
+  for (const double d : {1.5, 2.4, 3.5}) {
+    const double dz = -0.25;
+    const double tilt = Mission::aim_tilt(d, dz, p.speed);
+    WaterJet jet(p);
+    const int id = jet.add_fire({d, 0.0, nozzle.z + dz - 0.04}, 0.04, 0.08, 1000.0);
+    run_jet(jet, 120, 50, nozzle, {std::cos(tilt), 0.0, -std::sin(tilt)});
+    CHECK(jet.stats().fired >= 89 && jet.stats().fired <= 90);          // 1 초에 90 개
+    CHECK(jet.stats().hit_fire == jet.stats().fired);
+    CHECK(std::fabs(jet.fire(id).hp - (1000.0 - p.damage * static_cast<double>(jet.stats().fired))) < 1e-9);
+    CHECK(jet.fire(id).hits == jet.stats().fired);
+    CHECK(jet.alive() == 0);
+  }
+
+  // 벽이 사이에 있으면 불은 그대로고, 물방울이 튀었다가 사라진다
+  const double tilt = Mission::aim_tilt(2.4, -0.25, p.speed);
+  const Vec3 dir{std::cos(tilt), 0.0, -std::sin(tilt)};
+  WaterParams splashy = p;
+  splashy.splash = 2;
+  WaterJet blocked(splashy);
+  const int behind = blocked.add_fire({2.4, 0.0, 0.0}, 0.3, 0.8, 100.0);
+  const int most = run_jet(blocked, 120, 30, nozzle, dir, 1.0);
+  CHECK(blocked.fire(behind).hp == 100.0);
+  CHECK(blocked.stats().hit_fire == 0 && blocked.stats().hit_world == blocked.stats().fired);
+  CHECK(most > 10);                                                      // 튄 물방울까지 날고 있었다
+  CHECK(blocked.alive() == 0);
+  CHECK(blocked.hit_fires().empty());
+
+  // 꺼진 불은 물을 더 받지 않고, 그 뒤의 구슬은 바닥에 떨어진다. 맞은 구슬 일부는 김이 된다
+  WaterParams strong = p;
+  strong.damage = 5.0;
+  strong.steam_every = 2;
+  WaterJet out(strong);
+  const int small = out.add_fire({2.4, 0.0, 0.0}, 0.3, 0.8, 20.0);
+  run_jet(out, 30, 30, nozzle, dir);
+  CHECK(out.fire(small).hp <= 0.0 && out.fire(small).hits == 4);
+  bool steam = false;
+  for (const Particle& q : out.particles()) steam = steam || (q.alive && q.kind == ParticleKind::Steam);
+  CHECK(steam);
+  run_jet(out, 120, 0, nozzle, dir);
+  CHECK(out.stats().hit_fire == 4 && out.stats().hit_world == out.stats().fired - 4);
+  CHECK(out.stats().on_target_time > 0.0 && out.stats().on_target_time < out.stats().spray_time);
+  CHECK(out.alive() == 0);
+
+  // 흩어짐이 있으면 표적 둘레에 퍼지지만 사람 키만 한 불은 거의 다 맞는다
+  WaterJet wide{WaterParams{}};
+  wide.add_fire({2.4, 0.0, 0.0}, 0.3, 0.8, 1e9);
+  run_jet(wide, 200, 100, nozzle, dir);
+  CHECK(wide.stats().fired > 100 && wide.stats().hit_fire > wide.stats().fired * 9 / 10);
+
+  // C 인터페이스
+  hd_water_config c;
+  hd_water_default_config(&c);
+  CHECK(c.speed == p.speed && c.max_particles == p.max_particles);
+  hd_water* w = hd_water_create(&c);
+  const int fid = hd_water_add_fire(w, 2.4, 0.0, 0.0, 0.3, 0.8, 100.0);
+  const double nz[3] = {nozzle.x, nozzle.y, nozzle.z}, dr[3] = {dir.x, dir.y, dir.z};
+  std::vector<double> seg(6 * 400), xyz(3 * 400), frac(400, -1.0);
+  std::vector<int32_t> kind(400), ids(8);
+  int hits = 0;
+  for (int i = 0; i < 60; ++i) {
+    const int n = hd_water_begin(w, 0.02, 1, nz, dr, nullptr, seg.data(), 400);
+    hd_water_end(w, frac.data(), nullptr, n);
+    hits += hd_water_hit_fires(w, ids.data(), 8);
+  }
+  hd_water_stats st;
+  hd_water_get_stats(w, &st);
+  CHECK(st.fired > 100 && st.hit_fire > 0 && hits > 0 && ids[0] == fid);
+  CHECK(hd_water_fire_hp(w, fid) < 100.0);
+  CHECK(hd_water_particles(w, xyz.data(), kind.data(), 400) > 0);
+  hd_water_clear(w);
+  CHECK(hd_water_particles(w, xyz.data(), kind.data(), 400) == 0);
+  hd_water_destroy(w);
+  CHECK(hd_sizeof(7) == static_cast<int>(sizeof(hd_water_config)) && hd_sizeof(8) == static_cast<int>(sizeof(hd_water_stats)));
+}
+
 int main() {
   test_grid();
   test_planner();
   test_follower();
   test_mission();
   test_fall_and_aim();
+  test_water();
   if (g_failed != 0) {
     std::printf("%d check(s) failed\n", g_failed);
     return 1;

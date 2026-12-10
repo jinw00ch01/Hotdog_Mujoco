@@ -451,8 +451,17 @@ Command Mission::do_extinguish(const Input& in, Output& out) {
   const double err = wrap(std::atan2(d.y, d.x) - yaw_);
   Command cmd;
   cmd.wz = clamp(2.0 * err, -cfg_.turn_rate, cfg_.turn_rate);
-  out.pan = clamp(err, -2.5, 2.5);                       // 몸이 다 돌기 전에 포신이 먼저 향한다
-  out.tilt = clamp(aim_tilt(norm(d), fire->z - (z_ + cfg_.nozzle_height), cfg_.water_speed), -1.0, 0.5);
+  // 포탑은 몸통 중심보다 앞에 있고 노즐은 포신 끝에 있다. 물은 노즐에서 떠나므로 거기서부터의 거리와 높이로 겨눈다.
+  const Vec2 pivot = pos_ + Vec2{std::cos(yaw_), std::sin(yaw_)} * cfg_.cannon_forward;
+  const Vec2 dp = fire->pos - pivot;
+  const double dz = fire->z - (z_ + cfg_.nozzle_height);
+  double tilt = 0.0;
+  for (int i = 0; i < 3; ++i) {                          // 포신을 들면 노즐도 따라 움직이므로 몇 번 되풀이한다
+    tilt = aim_tilt(norm(dp) - cfg_.barrel_length * std::cos(tilt), dz + cfg_.barrel_length * std::sin(tilt),
+                    cfg_.water_speed);
+  }
+  out.pan = clamp(wrap(std::atan2(dp.y, dp.x) - yaw_), -2.5, 2.5);   // 몸이 다 돌기 전에 포신이 먼저 향한다
+  out.tilt = clamp(tilt, -1.0, 0.5);
   out.spray = std::fabs(err) < 0.35;
 
   if (in.det_fresh) {
