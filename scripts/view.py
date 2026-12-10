@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""건물과 로봇을 MuJoCo 뷰어로 본다.
+"""건물과 로봇을 창에 띄워 본다 (Filament PBR 렌더러).
 
     python scripts/view.py                 # 출입구 앞에서 시작
     python scripts/view.py --spawn stairs  # entrance | lobby | stairs | 2f | 3f
     python scripts/view.py --no-hazards    # 불 · 연기 · 사람 없이
     python scripts/view.py --cutaway       # 외벽을 반투명하게 (계단실이 보인다)
     python scripts/view.py --lidar         # 라이다 점 표시 + IMU 값 출력
+    python scripts/view.py --fast          # 천장등 그림자를 꺼서 더 빠르게
+    python scripts/view.py --classic       # 예전 MuJoCo 기본 뷰어(고전 OpenGL)로 보기
 
-뷰어 안에서 숫자 키 1~5 를 누르면 시작 위치를 바꾼다 (1 출입구, 2 로비, 3 계단 앞, 4 2층, 5 3층).
+조작: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 를 누르면 위아래), 휠 확대/축소.
+키: 1~5 시작 위치 (출입구, 로비, 계단 앞, 2층, 3층) · C 로봇 카메라/자유 시점 · F 로봇 따라가기
+    L 라이다 점 켜고 끄기 · Esc 종료
 로봇은 아직 걷지 못하고 제자리에 서 있기만 한다.
 """
 
@@ -20,23 +24,185 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mujoco
-import mujoco.viewer
 import numpy as np
 
 from hotdog.control.stand import StandController
-from hotdog.scene import make_scene, set_cutaway, spawn_points
+from hotdog.scene import make_scene, set_cutaway, set_markers, spawn_points
+from hotdog.world.hazards import HazardAnimator
 
 
-def draw_points(viewer, points, radius=0.03, rgba=(0.1, 1.0, 1.0, 1.0)):
-    """뷰어에 점들을 작은 공으로 그린다."""
-    scn = viewer.user_scn
-    with viewer.lock():
-        scn.ngeom = 0
-        for pt in points[: scn.maxgeom]:
-            mujoco.mjv_initGeom(scn.geoms[scn.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE,
-                                np.array([radius, 0, 0]), pt, np.eye(3).flatten(),
-                                np.array(rgba, dtype=np.float32))
-            scn.ngeom += 1
+class Simulation:
+    """뷰어 종류와 상관없는 부분: 실시간에 맞춘 물리 진행, 라이다/IMU, 불꽃 일렁임."""
+
+    def __init__(self, args, classic: bool):
+        self.args = args
+        self.scene = make_scene(hazards=not args.no_hazards, spawn=args.spawn, classic=classic,
+                                lamp_shadows=not args.fast, lidar_markers=0 if classic else 360)
+        self.model, self.data = self.scene.model, self.scene.data
+        if args.cutaway:
+            set_cutaway(self.model)
+        self.controller = StandController(self.scene.robot)
+        self.animator = HazardAnimator(self.model, self.scene.scenario)
+        self.spawns = list(spawn_points(self.scene.cfg))
+        self.show_lidar = args.lidar
+        self.points = None
+        self.rebase()
+
+    def rebase(self):
+        self.wall0, self.sim0, self.last_scan = time.time(), self.data.time, -1.0
+
+    def respawn(self, index: int):
+        if 0 <= index < len(self.spawns):
+            self.scene.reset(self.spawns[index])
+            self.rebase()
+            return True
+        return False
+
+    def advance(self):
+        """실제 시간만큼 물리를 진행한다 (한 화면에 최대 50 스텝)."""
+        m, d = self.model, self.data
+        steps = 0
+        while d.time - self.sim0 < time.time() - self.wall0 and steps < 50:
+            self.controller.step(d)
+            mujoco.mj_step(m, d)
+            steps += 1
+        if steps == 50:                         # 너무 밀렸으면 따라잡으려 하지 않는다
+            self.rebase()
+        self.animator.update(d.time)
+        if d.time - self.last_scan >= 0.1:      # 라이다 10 Hz
+            self.last_scan = d.time
+            robot = self.scene.robot
+            if self.show_lidar:
+                robot.lidar.scan(d)
+                self.points = robot.lidar.points()
+                if self.args.lidar and int(d.time * 10) % 10 == 0:
+                    imu = robot.imu.read(d)
+                    print(f"t={d.time:5.1f}s  rpy={imu.rpy.round(3)}  gyro={imu.gyro.round(3)}  "
+                          f"accel={imu.accel.round(2)}  lidar min={robot.lidar.ranges.min():.2f} m", flush=True)
+            else:
+                self.points = None
+
+
+def run_filament(args):
+    import glfw
+
+    from hotdog.render import FilamentRenderer
+
+    sim = Simulation(args, classic=False)
+    model, data, robot = sim.model, sim.data, sim.scene.robot
+
+    if not glfw.init():
+        raise RuntimeError("GLFW 를 초기화하지 못했습니다 (화면이 있는 환경에서 실행하세요).")
+    window = glfw.create_window(args.width, args.height, "Hotdog - Filament", None, None)
+    glfw.make_context_current(window)
+    glfw.swap_interval(1)
+    context = mujoco.MjrContext(model, mujoco.mjtFontScale.mjFONTSCALE_150)   # 화면에 픽셀과 글자를 그리는 용도
+    width, height = glfw.get_framebuffer_size(window)
+    renderer = FilamentRenderer(model, width, height)
+
+    cam = mujoco.MjvCamera()
+    cam.lookat[:] = robot.base_pos(data)
+    cam.distance, cam.azimuth, cam.elevation = 6.0, 120, -20
+    state = {"robot_cam": False, "follow": False, "last": None, "quit": False}
+
+    def on_key(_w, key, _sc, action, _mods):
+        if action != glfw.PRESS:
+            return
+        if key == glfw.KEY_ESCAPE:
+            state["quit"] = True
+        elif key == glfw.KEY_C:
+            state["robot_cam"] = not state["robot_cam"]
+        elif key == glfw.KEY_F:
+            state["follow"] = not state["follow"]
+        elif key == glfw.KEY_L:
+            sim.show_lidar = not sim.show_lidar
+        elif sim.respawn(key - glfw.KEY_1):
+            cam.lookat[:] = robot.base_pos(data)
+
+    def on_cursor(w, x, y):
+        last, state["last"] = state["last"], (x, y)
+        if last is None:
+            return
+        dx, dy = x - last[0], y - last[1]
+        az = np.deg2rad(cam.azimuth)
+        if glfw.get_mouse_button(w, glfw.MOUSE_BUTTON_LEFT) == glfw.PRESS:
+            cam.azimuth -= 0.25 * dx
+            cam.elevation = float(np.clip(cam.elevation - 0.25 * dy, -89, 89))
+        elif glfw.get_mouse_button(w, glfw.MOUSE_BUTTON_RIGHT) == glfw.PRESS:
+            k = 0.0015 * cam.distance
+            cam.lookat[0] -= k * dx * np.sin(az)
+            cam.lookat[1] += k * dx * np.cos(az)
+            if glfw.get_key(w, glfw.KEY_LEFT_SHIFT) == glfw.PRESS:
+                cam.lookat[2] += k * dy
+            else:
+                cam.lookat[0] += k * dy * np.cos(az)
+                cam.lookat[1] += k * dy * np.sin(az)
+
+    def on_scroll(_w, _dx, dy):
+        cam.distance = float(np.clip(cam.distance * 0.9 ** dy, 0.3, 120.0))
+
+    glfw.set_key_callback(window, on_key)
+    glfw.set_cursor_pos_callback(window, on_cursor)
+    glfw.set_scroll_callback(window, on_scroll)
+
+    start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
+    help_text = "1-5 spawn   C robot cam   F follow   L lidar   Esc quit"
+    while not glfw.window_should_close(window) and not state["quit"]:
+        sim.advance()
+        set_markers(model, sim.points if sim.points is not None else [])
+        if state["follow"]:
+            cam.lookat[:] = robot.base_pos(data)
+        w, h = glfw.get_framebuffer_size(window)
+        if w > 0 and h > 0:
+            if (w, h) != (renderer.width, renderer.height):
+                renderer.resize(w, h)
+            image = renderer.render(data, robot.front_cam if state["robot_cam"] else cam)
+            viewport = mujoco.MjrRect(0, 0, w, h)
+            mujoco.mjr_drawPixels(np.ascontiguousarray(image[::-1]).ravel(), None, viewport, context)
+            mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,
+                               help_text, f"{fps:4.0f} fps", context)
+            glfw.swap_buffers(window)
+        glfw.poll_events()
+        frames += 1
+        if time.time() - fps_t0 > 0.5:
+            fps, frames, fps_t0 = frames / (time.time() - fps_t0), 0, time.time()
+        if args.duration and time.time() - start > args.duration:
+            break
+    print(f"마지막 화면 갱신 속도: {fps:.0f} fps", flush=True)
+    renderer.close()
+
+
+def run_classic(args):
+    import mujoco.viewer
+
+    sim = Simulation(args, classic=True)
+    model, data, robot = sim.model, sim.data, sim.scene.robot
+    pending = []
+
+    def draw_points(viewer, points, radius=0.03, rgba=(0.1, 1.0, 1.0, 1.0)):
+        scn = viewer.user_scn
+        with viewer.lock():
+            scn.ngeom = 0
+            for pt in points[: scn.maxgeom]:
+                mujoco.mjv_initGeom(scn.geoms[scn.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE,
+                                    np.array([radius, 0, 0]), pt, np.eye(3).flatten(),
+                                    np.array(rgba, dtype=np.float32))
+                scn.ngeom += 1
+
+    with mujoco.viewer.launch_passive(model, data, key_callback=lambda key: pending.append(key - ord("1"))) as viewer:
+        viewer.cam.lookat[:] = robot.base_pos(data)
+        viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = 6.0, 120, -20
+        start = time.time()
+        while viewer.is_running():
+            if pending and sim.respawn(pending.pop()):
+                viewer.cam.lookat[:] = robot.base_pos(data)
+            sim.advance()
+            if sim.points is not None:
+                draw_points(viewer, sim.points)
+            viewer.sync()
+            if args.duration and time.time() - start > args.duration:
+                break
+            time.sleep(1 / 120)
 
 
 def main():
@@ -45,50 +211,14 @@ def main():
     ap.add_argument("--no-hazards", action="store_true")
     ap.add_argument("--cutaway", action="store_true", help="외벽을 반투명하게")
     ap.add_argument("--lidar", action="store_true", help="라이다가 맞은 점을 그리고 IMU 값을 출력")
+    ap.add_argument("--fast", action="store_true", help="천장등 그림자를 끈다 (약 2배 빠름)")
+    ap.add_argument("--classic", action="store_true", help="MuJoCo 기본 뷰어(고전 OpenGL 렌더러)")
+    ap.add_argument("--width", type=int, default=1280)
+    ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--duration", type=float, default=0.0, help="초. 0 이면 창을 닫을 때까지")
     args = ap.parse_args()
 
-    scene = make_scene(hazards=not args.no_hazards, spawn=args.spawn)
-    model, data = scene.model, scene.data
-    if args.cutaway:
-        set_cutaway(model)
-    controller = StandController(scene.robot)
-    names = list(spawn_points(scene.cfg))
-    pending = []
-
-    def on_key(key):
-        idx = key - ord("1")
-        if 0 <= idx < len(names):
-            pending.append(names[idx])
-
-    with mujoco.viewer.launch_passive(model, data, key_callback=on_key) as viewer:
-        viewer.cam.lookat[:] = scene.robot.base_pos(data)
-        viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = 6.0, 120, -20
-        start = wall0 = time.time()
-        sim0, last_scan = data.time, -1.0
-        while viewer.is_running():
-            if pending:
-                scene.reset(pending.pop())
-                viewer.cam.lookat[:] = scene.robot.base_pos(data)
-                wall0, sim0, last_scan = time.time(), data.time, -1.0
-            # 실제 시간에 맞춰 물리를 진행하고, 화면은 약 60 Hz 로 갱신
-            steps = 0
-            while data.time - sim0 < time.time() - wall0 and steps < 50:
-                controller.step(data)
-                mujoco.mj_step(model, data)
-                steps += 1
-            if args.lidar and data.time - last_scan >= 0.1:        # 라이다 10 Hz
-                last_scan = data.time
-                scene.robot.lidar.scan(data)
-                draw_points(viewer, scene.robot.lidar.points())
-                if int(data.time * 10) % 10 == 0:
-                    imu = scene.robot.imu.read(data)
-                    print(f"t={data.time:5.1f}s  rpy={imu.rpy.round(3)}  gyro={imu.gyro.round(3)}  "
-                          f"accel={imu.accel.round(2)}  lidar min={scene.robot.lidar.ranges.min():.2f} m")
-            viewer.sync()
-            if args.duration and time.time() - start > args.duration:
-                break
-            time.sleep(1 / 120)
+    (run_classic if args.classic else run_filament)(args)
 
     # 이 노트북에서는 GLFW 가 프로세스 종료 때 세그폴트를 낸다(수업용 mujoco_env 도 같음).
     # 창은 이미 닫혔으므로 정리 단계를 건너뛰고 바로 끝낸다.

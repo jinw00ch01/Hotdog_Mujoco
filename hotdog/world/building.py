@@ -21,6 +21,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from .materials import EXPOSURE, RENDER_CUSTOM, SKY_INTENSITY, SUN_INTENSITY, material_assets
+from .textures import TEXTURE_DIR
+
 
 @dataclass
 class BuildingConfig:
@@ -106,34 +109,60 @@ class _Xml:
     lines: list[str] = field(default_factory=list)
     count: int = 0
 
-    def box(self, name, x0, x1, y0, y1, z0, z1, material, cls="structure"):
+    def box(self, name, x0, x1, y0, y1, z0, z1, material, cls="structure", face=None):
+        """축에 나란한 상자. face="x"/"y" 는 그 방향이 법선인 벽이라는 뜻이다.
+
+        벽은 로컬 z 가 법선이 되도록 돌려서 만든다. 텍스처가 상자의 로컬 xy 평면에 투영되므로
+        이렇게 해야 벽면에 무늬가 실제 크기로 입혀진다 (충돌 모양은 같다).
+        """
         if x1 - x0 <= 1e-6 or y1 - y0 <= 1e-6 or z1 - z0 <= 1e-6:
             return
         self.count += 1
         pos = ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
-        size = ((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2)
+        hx, hy, hz = (x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2
+        if face == "x":                     # 로컬 (x, y, z) -> 세계 (y, z, x)
+            size, quat = (hy, hz, hx), ' quat="0.5 0.5 0.5 0.5"'
+        elif face == "y":                   # 로컬 (x, y, z) -> 세계 (x, z, -y)
+            size, quat = (hx, hz, hy), ' quat="0.70711 0.70711 0 0"'
+        else:
+            size, quat = (hx, hy, hz), ""
         self.lines.append(
             f'<geom name="{name}" class="{cls}" type="box" material="{material}" '
-            f'pos="{pos[0]:.4f} {pos[1]:.4f} {pos[2]:.4f}" '
+            f'pos="{pos[0]:.4f} {pos[1]:.4f} {pos[2]:.4f}"{quat} '
             f'size="{size[0]:.4f} {size[1]:.4f} {size[2]:.4f}"/>'
         )
 
-    def wall_along_x(self, name, y0, y1, x0, x1, z0, z1, material, gaps=(), door_h=2.1):
+    def door_trim(self, name, axis, a, b, c0, c1, z0, door_h):
+        """문틀. axis="x" 면 x 방향 벽의 [a, b] 구멍, 벽 두께 범위는 [c0, c1]."""
+        w, e = 0.05, 0.012                  # 문틀 폭, 벽보다 튀어나오는 두께
+        for k, (u0, u1, v0, v1) in enumerate((
+                (a - w, a, z0, z0 + door_h), (b, b + w, z0, z0 + door_h),
+                (a - w, b + w, z0 + door_h, z0 + door_h + w))):
+            if axis == "x":
+                self.box(f"{name}_trim{k}", u0, u1, c0 - e, c1 + e, v0, v1, "darkwood", cls="visual")
+            else:
+                self.box(f"{name}_trim{k}", c0 - e, c1 + e, u0, u1, v0, v1, "darkwood", cls="visual")
+
+    def wall_along_x(self, name, y0, y1, x0, x1, z0, z1, material, gaps=(), door_h=2.1, trim=True):
         """x 방향으로 뻗은 벽. gaps = [(xa, xb), ...] 는 문 구멍(위에 인방을 둔다)."""
         cur, k = x0, 0
         for a, b in sorted(gaps):
-            self.box(f"{name}_{k}", cur, a, y0, y1, z0, z1, material)
-            self.box(f"{name}_lintel{k}", a, b, y0, y1, z0 + door_h, z1, material)
+            self.box(f"{name}_{k}", cur, a, y0, y1, z0, z1, material, face="y")
+            self.box(f"{name}_lintel{k}", a, b, y0, y1, z0 + door_h, z1, material, face="y")
+            if trim:
+                self.door_trim(f"{name}_{k}", "x", a, b, y0, y1, z0, door_h)
             cur, k = b, k + 1
-        self.box(f"{name}_{k}", cur, x1, y0, y1, z0, z1, material)
+        self.box(f"{name}_{k}", cur, x1, y0, y1, z0, z1, material, face="y")
 
-    def wall_along_y(self, name, x0, x1, y0, y1, z0, z1, material, gaps=(), door_h=2.1):
+    def wall_along_y(self, name, x0, x1, y0, y1, z0, z1, material, gaps=(), door_h=2.1, trim=True):
         cur, k = y0, 0
         for a, b in sorted(gaps):
-            self.box(f"{name}_{k}", x0, x1, cur, a, z0, z1, material)
-            self.box(f"{name}_lintel{k}", x0, x1, a, b, z0 + door_h, z1, material)
+            self.box(f"{name}_{k}", x0, x1, cur, a, z0, z1, material, face="x")
+            self.box(f"{name}_lintel{k}", x0, x1, a, b, z0 + door_h, z1, material, face="x")
+            if trim:
+                self.door_trim(f"{name}_{k}", "y", a, b, x0, x1, z0, door_h)
             cur, k = b, k + 1
-        self.box(f"{name}_{k}", x0, x1, cur, y1, z0, z1, material)
+        self.box(f"{name}_{k}", x0, x1, cur, y1, z0, z1, material, face="x")
 
 
 def building_geoms(cfg: BuildingConfig) -> str:
@@ -150,32 +179,65 @@ def building_geoms(cfg: BuildingConfig) -> str:
     dw = cfg.door_width
 
     # --- 바닥 ---------------------------------------------------------------
-    # 1층은 지면(plane)을 그대로 밟고, 보이는 타일만 얹는다.
-    x.box("floor1_tile", 0, BX, 0, BY, 0.0, 0.004, "floor", cls="visual")
+    # 1층은 지면(plane)을 그대로 밟는다. 눈에 보이는 바닥재와 천장은 interior.py 가 얹는다.
     for f in range(2, cfg.floors + 1):
         z = cfg.floor_z(f)
-        x.box(f"floor{f}_west", 0, xa, 0, BY, z - cfg.slab, z, "floor")
-        x.box(f"floor{f}_east", xa, BX, 0, sy0, z - cfg.slab, z, "floor")
-    # 지붕: 위에서 들여다볼 수 있게 반투명
+        x.box(f"floor{f}_west", 0, xa, 0, BY, z - cfg.slab, z, "concrete")
+        x.box(f"floor{f}_east", xa, BX, 0, sy0, z - cfg.slab, z, "concrete")
+    # 지붕: 위에서 들여다볼 수 있게 유리
     x.box("roof", -tw, BX + tw, -tw, BY + tw, top - 0.05, top + 0.1, "glass")
+    for k in range(1, 6):                                  # 유리 지붕 틀
+        xf = BX * k / 6
+        x.box(f"roof_frame_x{k}", xf - 0.04, xf + 0.04, 0, BY, top + 0.1, top + 0.16, "frame", cls="visual")
+    for k in range(1, 3):
+        yf = BY * k / 3
+        x.box(f"roof_frame_y{k}", 0, BX, yf - 0.04, yf + 0.04, top + 0.1, top + 0.16, "frame", cls="visual")
+    x.box("parapet_w", -tw, 0, -tw, BY + tw, top + 0.1, top + 0.45, "facade_panel", cls="visual", face="x")
+    x.box("parapet_e", BX, BX + tw, -tw, BY + tw, top + 0.1, top + 0.45, "facade_panel", cls="visual", face="x")
+    x.box("parapet_n", 0, BX, BY, BY + tw, top + 0.1, top + 0.45, "facade_panel", cls="visual", face="y")
+    x.box("parapet_s", 0, BX, -tw, 0, top + 0.1, top + 0.45, "frame", cls="visual", face="y")
 
     # --- 외벽 ---------------------------------------------------------------
-    x.box("wall_west", -tw, 0, -tw, BY + tw, 0, top, "wall")
-    x.box("wall_east", BX, BX + tw, -tw, BY + tw, 0, top, "wall")
-    x.box("wall_north", 0, BX, BY, BY + tw, 0, top, "wall")
-    # 남쪽 벽은 안이 보이도록 유리. 1층에만 출입구.
+    x.box("wall_west", -tw, 0, -tw, BY + tw, 0, top, "facade_panel", face="x")
+    x.box("wall_east", BX, BX + tw, -tw, BY + tw, 0, top, "facade_panel", face="x")
+    x.box("wall_north", 0, BX, BY, BY + tw, 0, top, "facade_panel", face="y")
+    # 외벽 안쪽 면은 실내 마감(석고)으로 덮는다
+    li = 0.004
+    x.box("lining_west", 0, li, 0, BY, 0, top - 0.05, "plaster", cls="visual", face="x")
+    x.box("lining_east", BX - li, BX, 0, BY, 0, top - 0.05, "plaster", cls="visual", face="x")
+    x.box("lining_north", 0, BX, BY - li, BY, 0, top - 0.05, "plaster", cls="visual", face="y")
+    # 남쪽 벽은 안이 보이도록 유리(커튼월). 1층에만 출입구.
     x.wall_along_x("wall_south_1f", -tw, 0, 0, BX, 0, H, "glass",
-                   gaps=[cfg.entrance], door_h=cfg.door_height)
-    x.box("wall_south_upper", 0, BX, -tw, 0, H, top, "glass")
+                   gaps=[cfg.entrance], door_h=cfg.door_height, trim=False)
+    x.box("wall_south_upper", 0, BX, -tw, 0, H, top, "glass", face="y")
+    e0, e1 = cfg.entrance
+    n_mull = 10
+    for k in range(n_mull + 1):                            # 세로 창틀
+        xm = BX * k / n_mull
+        zb = cfg.door_height if e0 - 0.05 < xm < e1 + 0.05 else 0
+        x.box(f"mullion{k}", xm - 0.04, xm + 0.04, -tw - 0.03, 0.01, zb, top, "frame", cls="visual")
+    for f in range(1, cfg.floors + 1):                     # 층 사이 띠 (슬래브 옆면을 가린다)
+        z = cfg.floor_z(f) + H
+        x.box(f"spandrel{f}", 0, BX, -tw - 0.035, 0.012, z - cfg.slab - 0.05, min(z + 0.05, top + 0.1),
+              "frame", cls="visual")
+    x.box("plinth_l", 0, e0, -tw - 0.035, 0.012, 0, 0.12, "frame", cls="visual")
+    x.box("plinth_r", e1, BX, -tw - 0.035, 0.012, 0, 0.12, "frame", cls="visual")
+    for k, xm in enumerate((e0, e1)):                      # 출입구 문틀
+        x.box(f"entrance_post{k}", xm - 0.05, xm + 0.05, -tw - 0.04, 0.02, 0, cfg.door_height + 0.08,
+              "frame", cls="visual")
+    x.box("entrance_head", e0 - 0.05, e1 + 0.05, -tw - 0.04, 0.02, cfg.door_height, cfg.door_height + 0.08,
+          "frame", cls="visual")
+    x.box("canopy", e0 - 0.6, e1 + 0.6, -tw - 1.4, -tw, cfg.door_height + 0.25, cfg.door_height + 0.37,
+          "frame", cls="visual")
 
     # --- 계단실 -------------------------------------------------------------
     # 계단실과 로비 사이 벽 (건물 전체 높이)
-    x.box("stairwell_wall", xa, BX, sy0 - tp, sy0, 0, top, "wall")
+    x.box("stairwell_wall", xa, BX, sy0 - tp, sy0, 0, top, "plaster", face="y")
     # A/B 구간 사이 가운데 벽: 꼭대기 층에서는 난간 높이까지
-    x.box("stair_divider", xa, x_land, a1, b0, 0, cfg.floor_z(cfg.floors) + 1.0, "wall")
+    x.box("stair_divider", xa, x_land, a1, b0, 0, cfg.floor_z(cfg.floors) + 1.0, "plaster", face="y")
     # 꼭대기 층은 더 올라갈 계단이 없으므로 A 구간 입구를 난간으로 막는다
     zt = cfg.floor_z(cfg.floors)
-    x.box("top_railing", xa, xa + 0.08, a0, a1, zt, zt + 1.0, "rail")
+    x.box("top_railing", xa, xa + 0.08, a0, a1, zt, zt + 1.0, "rail", face="x")
 
     r, t, n = cfg.riser, cfg.tread, cfg.risers_per_flight
     th = cfg.step_thickness
@@ -184,13 +246,13 @@ def building_geoms(cfg: BuildingConfig) -> str:
         for i in range(1, n):            # A 구간: +x 로 올라간다
             ztop = z0 + i * r
             x.box(f"stair{f}_a{i}", xa + (i - 1) * t, xa + i * t, a0, a1,
-                  ztop - th, ztop, "stair")
+                  ztop - th, ztop, "concrete")
         zl = z0 + n * r                  # 계단참
-        x.box(f"stair{f}_landing", x_land, BX, sy0, BY, zl - cfg.slab, zl, "stair")
+        x.box(f"stair{f}_landing", x_land, BX, sy0, BY, zl - cfg.slab, zl, "concrete")
         for j in range(1, n):            # B 구간: -x 로 올라간다
             ztop = zl + j * r
             x.box(f"stair{f}_b{j}", x_land - j * t, x_land - (j - 1) * t, b0, b1,
-                  ztop - th, ztop, "stair")
+                  ztop - th, ztop, "concrete")
 
     # --- 내벽 (층마다 같은 배치) ---------------------------------------------
     nr, xr = cfg.rooms_per_side, cfg.rooms_x1
@@ -200,34 +262,21 @@ def building_geoms(cfg: BuildingConfig) -> str:
         z1 = z0 + H - cfg.slab
         p = f"f{f}_"
         # 복도 양쪽 벽 (방마다 문 하나)
-        x.wall_along_x(p + "wall_s", rd - tp, rd, 0, xr, z0, z1, "partition",
+        x.wall_along_x(p + "wall_s", rd - tp, rd, 0, xr, z0, z1, "plaster",
                        gaps=doors, door_h=cfg.door_height)
-        x.wall_along_x(p + "wall_n", BY - rd, BY - rd + tp, 0, xr, z0, z1, "partition",
+        x.wall_along_x(p + "wall_n", BY - rd, BY - rd + tp, 0, xr, z0, z1, "plaster",
                        gaps=doors, door_h=cfg.door_height)
         # 방 사이 벽
         for k in range(1, nr):
-            x.box(f"{p}wall_s_mid{k}", k * rw - tp / 2, k * rw + tp / 2, 0, rd - tp, z0, z1, "partition")
-            x.box(f"{p}wall_n_mid{k}", k * rw - tp / 2, k * rw + tp / 2, BY - rd + tp, BY, z0, z1, "partition")
+            x.box(f"{p}wall_s_mid{k}", k * rw - tp / 2, k * rw + tp / 2, 0, rd - tp, z0, z1, "plaster", face="x")
+            x.box(f"{p}wall_n_mid{k}", k * rw - tp / 2, k * rw + tp / 2, BY - rd + tp, BY, z0, z1, "plaster", face="x")
         # 방과 로비/계단 앞 사이 벽. 남쪽 끝 방은 로비 쪽으로도 문이 있다.
-        x.wall_along_y(p + "wall_s_east", xr - tp, xr, 0, rd, z0, z1, "partition",
+        x.wall_along_y(p + "wall_s_east", xr - tp, xr, 0, rd, z0, z1, "plaster",
                        gaps=[(rd / 2 - dw / 2, rd / 2 + dw / 2)], door_h=cfg.door_height)
-        x.box(p + "wall_n_east", xr - tp, xr, BY - rd, BY, z0, z1, "partition")
+        x.box(p + "wall_n_east", xr - tp, xr, BY - rd, BY, z0, z1, "plaster", face="x")
 
     return "\n    ".join(x.lines)
 
-
-ASSETS = """
-    <texture type="skybox" builtin="gradient" rgb1="0.35 0.38 0.45" rgb2="0.05 0.05 0.08" width="512" height="3072"/>
-    <texture type="2d" name="asphalt" builtin="flat" mark="random" random="0.02" rgb1="0.20 0.21 0.23"
-             markrgb="0.3 0.3 0.32" width="512" height="512"/>
-    <material name="ground" texture="asphalt" texuniform="true" texrepeat="0.5 0.5"/>
-    <material name="floor" rgba="0.72 0.70 0.66 1"/>
-    <material name="wall" rgba="0.80 0.78 0.74 1"/>
-    <material name="partition" rgba="0.86 0.86 0.84 1"/>
-    <material name="stair" rgba="0.55 0.57 0.62 1"/>
-    <material name="rail" rgba="0.25 0.25 0.28 1"/>
-    <material name="glass" rgba="0.6 0.8 0.9 0.12"/>
-"""
 
 DEFAULTS = """
     <default class="structure">
@@ -240,16 +289,10 @@ DEFAULTS = """
 
 
 def building_lights(cfg: BuildingConfig) -> str:
-    out = ['<light name="sun" directional="true" pos="0 0 30" dir="0.3 0.4 -1" '
-           'diffuse="0.7 0.7 0.7" ambient="0.25 0.25 0.25" castshadow="true"/>']
-    for f in range(1, cfg.floors + 1):
-        z = cfg.floor_z(f) + cfg.floor_height - cfg.slab - 0.1
-        for k, fx in enumerate((0.25, 0.75)):
-            out.append(
-                f'<light name="lamp_f{f}_{k}" pos="{cfg.size_x * fx} {cfg.size_y / 2} {z:.3f}" dir="0 0 -1" '
-                f'diffuse="0.4 0.4 0.38" attenuation="1 0.01 0.004" castshadow="false"/>'
-            )
-    return "\n    ".join(out)
+    """하늘빛과 저무는 해. 실내등은 interior.py, 불빛은 hazards.py 가 만든다."""
+    return (f'<light name="sky" type="image" texture="sky" intensity="{SKY_INTENSITY}"/>\n    '
+            f'<light name="sun" type="directional" pos="0 0 30" dir="0.45 0.7 -0.5" '
+            f'diffuse="1.0 0.82 0.66" ambient="0.25 0.25 0.25" intensity="{SUN_INTENSITY}" castshadow="true"/>')
 
 
 def look_at_camera(name: str, pos, target, fovy: float = 45.0) -> str:
@@ -269,13 +312,13 @@ def look_at_camera(name: str, pos, target, fovy: float = 45.0) -> str:
 
 
 def building_xml(cfg: BuildingConfig | None = None, extra_worldbody: str = "",
-                 extra_asset: str = "") -> str:
+                 extra_asset: str = "", exposure: float = EXPOSURE) -> str:
     """건물만 들어 있는 완결된 MJCF 문자열."""
     cfg = cfg or BuildingConfig()
     cx, cy = cfg.size_x / 2, cfg.size_y / 2
     top = cfg.floors * cfg.floor_height
     return f"""<mujoco model="hotdog_building">
-  <compiler angle="radian" autolimits="true"/>
+  <compiler angle="radian" autolimits="true" texturedir="{TEXTURE_DIR}"/>
   <option timestep="0.002" cone="elliptic" impratio="100"/>
   <visual>
     <global offwidth="1280" offheight="720" azimuth="-60" elevation="-25"/>
@@ -284,8 +327,10 @@ def building_xml(cfg: BuildingConfig | None = None, extra_worldbody: str = "",
     <map znear="0.003" zfar="10"/>
   </visual>
   <statistic center="{cx} {cy} {cfg.floors * cfg.floor_height / 2}" extent="{max(cfg.size_x, cfg.size_y) * 1.3}"/>
+  <custom>{RENDER_CUSTOM.format(exposure=exposure)}  </custom>
   <default>{DEFAULTS}  </default>
-  <asset>{ASSETS}{extra_asset}  </asset>
+  <asset>
+    {material_assets()}{extra_asset}  </asset>
   <worldbody>
     <geom name="ground" type="plane" pos="{cx} {cy} 0" size="70 70 0.1" material="ground" friction="1.0"/>
     {building_lights(cfg)}

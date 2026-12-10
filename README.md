@@ -6,9 +6,17 @@
 
 ![건물 전경](docs/images/overview.png)
 
-| 계단실 (외벽 반투명) | 로봇 전방 카메라 |
+| 출입구 앞 거리 | 1층 로비 |
 |---|---|
-| ![계단](docs/images/stairs.png) | ![전방 카메라](docs/images/front_cam_stairs.png) |
+| ![거리](docs/images/street.png) | ![로비](docs/images/lobby.png) |
+
+| 2층 사무실 화재 | 3층 로비 화재 |
+|---|---|
+| ![2층 화재](docs/images/office_fire_2f.png) | ![3층 화재](docs/images/lobby_fire_3f.png) |
+
+| 계단실 | 로봇 전방 카메라 | 복도 |
+|---|---|---|
+| ![계단](docs/images/stairs.png) | ![전방 카메라](docs/images/front_cam_stairs.png) | ![복도](docs/images/corridor.png) |
 
 | 1층 (하늘색 점은 라이다가 맞은 곳) | 2층 | 3층 |
 |---|---|---|
@@ -21,7 +29,10 @@
 - 소품 36종 약 280개: 책상, 의자, 진열대, 냉장 진열장, 소파, 침대, 서버 랙, 가스통, 소화기, 잔해, 움직이는 상자 등
 - 건물 밖 거리: 도로 · 인도 · 횡단보도, 소방차, 주차 차량, 라바콘, 소화전, 가로등, 가로수, 주변 건물
 - Go2 + 물대포(팬 · 틸트 2축) + 전방 카메라 + 라이다(360도, 필요하면 여러 층) + IMU(자세 · 각속도 · 가속도)
-- 불 9곳 · 연기 · 사람 7명 대역 (반투명 도형, 아직 움직이거나 꺼지지 않음)
+- 불 9곳 · 연기 · 사람 7명 대역 (불꽃은 일렁이고 주위를 주황빛으로 비춘다. 아직 꺼지지는 않음)
+- 사실적인 화면: MuJoCo 4 의 Filament PBR 렌더러. 재질마다 금속성 · 거칠기, 코드로 만든 텍스처(타일 · 나무 · 카펫 ·
+  콘크리트 · 아스팔트 · 보도블록 · 외벽), 해 질 녘 하늘빛, 방마다 천장등과 그림자, 가로등, 불 켜진 주변 건물 창,
+  주변광 차폐 · 블룸 · ACES 톤매핑
 - 뷰어에서 로봇이 제자리에 서 있음 (관절 PD). 아직 걷지 못함
 
 ## 설치와 실행
@@ -35,18 +46,28 @@ uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -r requi
 ```
 
 - `--spawn entrance|lobby|stairs|2f|3f` 시작 위치, 뷰어 안에서는 숫자 키 1~5
+- 마우스: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 와 함께면 위아래), 휠 확대/축소
+- 키: `C` 로봇 카메라/자유 시점, `F` 로봇 따라가기, `L` 라이다 점 켜고 끄기, `Esc` 종료
 - `--cutaway` 외벽을 반투명하게, `--no-hazards` 불 · 연기 · 사람 없이
 - `--lidar` 라이다가 맞은 점을 그리고 IMU 값을 1초마다 출력
+- `--fast` 천장등 그림자를 꺼서 약 2배 빠르게 (RTX 5060 노트북, 1280x720: 기본 약 30 fps, `--fast` 약 60 fps)
+- `--classic` 예전 MuJoCo 기본 뷰어(고전 OpenGL 렌더러). GPU 가 Vulkan 을 지원하지 않을 때 쓴다
 - `.venv/bin/python scripts/render_preview.py` 창 없이 `docs/images/` 그림을 다시 만든다
+
+텍스처는 처음 실행할 때 `build/textures/` 에 만들어진다 (내려받는 파일 없음).
 
 ## 구성
 
 | 경로 | 내용 |
 |---|---|
 | `hotdog/world/building.py` | 건물 생성기 (`BuildingConfig` 로 크기 · 층고 · 방 수 · 계단 치수 조절) |
-| `hotdog/world/props.py` | 가구 · 집기 · 거리 소품 (기본 도형 조합) |
+| `hotdog/world/materials.py` | PBR 재질, 광원 세기, Filament 렌더 옵션 (노출 · 블룸 · 톤매핑) |
+| `hotdog/world/textures.py` | 절차적 텍스처와 하늘 (numpy 로 생성) |
+| `hotdog/world/interior.py` | 방 용도별 바닥재, 천장, 천장등 |
+| `hotdog/world/props.py` | 가구 · 집기 · 거리 소품 (기본 도형 조합 + 마감 재질) |
 | `hotdog/world/layout.py` | 층별 방 용도와 소품 배치 |
-| `hotdog/world/hazards.py` | 불 · 연기 · 사람 배치 (`Scenario`) |
+| `hotdog/world/hazards.py` | 불 · 연기 · 사람 배치 (`Scenario`), 불꽃 일렁임(`HazardAnimator`) |
+| `hotdog/render.py` | Filament 오프스크린 렌더러 (미리보기, 로봇 카메라 영상) |
 | `hotdog/robot/go2.py` | Menagerie Go2 불러오기, 물대포 · 카메라 · 라이다 · IMU 부착 |
 | `hotdog/sensors/` | 라이다(`mj_multiRay`, 필요할 때만 계산) · IMU 읽기 |
 | `hotdog/scene.py` | 건물 + 소품 + 시나리오 + 로봇을 하나의 모델로 합치기, 시작 위치 |
@@ -72,4 +93,8 @@ RL 학습과 정책 추론, 카메라 인식, 웹 HUD. Python 이 만든 장면�
 ## 한계
 
 - MuJoCo 는 불 · 연기 · 물을 시뮬레이션하지 않는다. 모두 도형과 규칙(HP)으로 흉내 낸다.
+- 재질과 조명은 사실적이지만 모양은 여전히 기본 도형이다 (가구는 상자, 사람은 캡슐, 불꽃은 타원체).
+  실제 3D 모델과 사진 텍스처를 쓰면 더 나아지지만 외부 자산을 받아야 한다.
+- MuJoCo 4.0.1 의 공식 Studio 뷰어 창은 이 노트북에서 오류로 뜨지 않아, Filament 그림을 GLFW 창에 그리는 뷰어를 직접 만들었다.
+- Filament 렌더러는 실행 중 도형 크기 변화를 반영하지 않는다 (위치 · 색 · 빛 세기는 반영). 불이 꺼지는 표현은 이 제약 안에서 만든다.
 - Go2 모델은 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) (BSD-3-Clause) 것을 그대로 쓰며 저장소에 넣지 않는다.

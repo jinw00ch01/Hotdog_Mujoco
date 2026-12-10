@@ -6,12 +6,14 @@ import math
 from dataclasses import dataclass
 
 import mujoco
+import numpy as np
 
 from .robot.go2 import Go2, go2_spec
 from .world.building import BuildingConfig, building_xml
-from .world.hazards import HAZARD_ASSETS, Scenario, default_scenario, hazards_xml
+from .world.hazards import HAZARD_ASSETS, HAZARD_ASSETS_CLASSIC, Scenario, default_scenario, hazards_xml
+from .world.interior import interior_xml
 from .world.layout import default_props
-from .world.props import PROP_ASSETS, Prop, props_xml, street_xml
+from .world.props import Prop, prop_assets, props_xml, street_xml
 
 
 ROBOT_PREFIX = "go2/"     # 로봇 쪽 이름은 모두 go2/base, go2/front_cam 처럼 붙는다
@@ -56,13 +58,24 @@ class Scene:
 
 def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = None,
                hazards: bool = True, spawn: Spawn | str = "entrance",
-               props: list[Prop] | None = None) -> Scene:
-    """props=None 이면 기본 가구 배치, [] 이면 빈 건물."""
+               props: list[Prop] | None = None, classic: bool = False,
+               lamp_shadows: bool = True, lidar_markers: int = 0) -> Scene:
+    """props=None 이면 기본 가구 배치, [] 이면 빈 건물.
+
+    classic: 고전 OpenGL 렌더러(mujoco.viewer, mujoco.Renderer)로 볼 때 켠다 (불꽃 재질이 다르다).
+    lamp_shadows: 천장등이 그림자를 만들지. 끄면 렌더가 빨라진다.
+    lidar_markers: 라이다 점을 그릴 작은 공의 개수 (set_markers 로 옮긴다).
+    """
     cfg = cfg or BuildingConfig()
     scenario = scenario if scenario is not None else (default_scenario(cfg) if hazards else Scenario())
     props = default_props(cfg) if props is None else props
-    world = "\n    ".join([street_xml(cfg), props_xml(cfg, props), hazards_xml(cfg, scenario)])
-    xml = building_xml(cfg, extra_worldbody=world, extra_asset=HAZARD_ASSETS + PROP_ASSETS)
+    markers = "\n    ".join(
+        f'<geom name="marker{k}" class="visual" castshadow="false" type="sphere" size="0.035" '
+        f'pos="0 0 {MARKER_PARK_Z}" material="marker"/>' for k in range(lidar_markers))
+    world = "\n    ".join([interior_xml(cfg, lamp_shadows=lamp_shadows), street_xml(cfg), props_xml(cfg, props),
+                            hazards_xml(cfg, scenario), markers])
+    assets = (HAZARD_ASSETS_CLASSIC if classic else HAZARD_ASSETS) + prop_assets(props) + MARKER_ASSET
+    xml = building_xml(cfg, extra_worldbody=world, extra_asset=assets)
     spec = mujoco.MjSpec.from_string(xml)
     spec.attach(go2_spec(), frame=spec.worldbody.add_frame(), prefix=ROBOT_PREFIX)
     model = spec.compile()
@@ -72,7 +85,34 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = No
     return scene
 
 
-SHELL_GEOMS = ("wall_west", "wall_east", "wall_north", "stairwell_wall")
+MARKER_PARK_Z = -5.0       # 쓰지 않는 표시용 공은 땅속에 둔다
+MARKER_ASSET = """
+    <texture type="2d" name="marker" builtin="flat" rgb1="0.1 1.0 1.0" width="8" height="8"/>
+    <material name="marker" rgba="0.1 1 1 1" emission="0.5" roughness="1" metallic="0"><layer texture="marker" role="emissive"/></material>
+"""
+
+
+def set_markers(model: mujoco.MjModel, points) -> None:
+    """표시용 공(marker0, marker1, ...)을 points 위치로 옮긴다. 남는 공은 땅속으로 보낸다.
+
+    Filament 장면에는 고전 뷰어의 user_scn 같은 덧그리기 통로가 없어서 모델 안에 미리 넣어 둔 공을 쓴다
+    (make_scene 의 lidar_markers). 공은 이어진 번호로 만들어지므로 첫 번째 것부터 차례로 채운다.
+    """
+    first = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "marker0")
+    if first < 0:
+        return
+    n = 1
+    while first + n < model.ngeom and model.geom(first + n).name == f"marker{n}":
+        n += 1
+    pos = model.geom_pos[first:first + n]
+    pos[:] = (0.0, 0.0, MARKER_PARK_Z)
+    k = min(n, len(points))
+    if k:
+        pos[:k] = np.asarray(points)[:k]
+
+
+SHELL_GEOMS = ("wall_west", "wall_east", "wall_north", "stairwell_wall", "lining_west", "lining_east",
+               "lining_north", "parapet_w", "parapet_e", "parapet_n")
 
 
 def set_cutaway(model: mujoco.MjModel, alpha: float = 0.08, names=SHELL_GEOMS):
