@@ -6,6 +6,7 @@ build/textures/ 에 PNG 로 저장하고 그다음부터는 그대로 쓴다.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -195,15 +196,24 @@ def ensure_textures() -> Path:
     if stamp.exists():
         return TEXTURE_DIR
     TEXTURE_DIR.mkdir(parents=True, exist_ok=True)
+
+    def save(name, img):
+        # 임시 파일에 다 쓴 뒤 이름을 바꾼다. 여러 프로세스가 한꺼번에 뜨면 (병렬 시험) 저마다 텍스처를 다시 만드는데,
+        # 바로 덮어쓰면 다른 프로세스가 쓰다 만 PNG 를 읽고 모델 컴파일에 실패한다. 내용은 누가 만들어도 같다.
+        tmp = TEXTURE_DIR / f".{name}.{os.getpid()}.png"
+        Image.fromarray(img).save(tmp)
+        os.replace(tmp, TEXTURE_DIR / f"{name}.png")
+
     for k, (name, gen) in enumerate(GENERATORS.items()):
-        Image.fromarray(gen(np.random.default_rng(100 + k))).save(TEXTURE_DIR / f"{name}.png")
+        save(name, gen(np.random.default_rng(100 + k)))
     for k, (name, (wall, lit)) in enumerate(FACADES.items()):
         img, emis = _facade(np.random.default_rng(200 + k), wall, lit)
-        Image.fromarray(img).save(TEXTURE_DIR / f"{name}.png")
-        Image.fromarray(emis).save(TEXTURE_DIR / f"{name}_emis.png")
+        save(name, img)
+        save(f"{name}_emis", emis)
     for name, img in sky_faces().items():
-        Image.fromarray(img).save(TEXTURE_DIR / f"{name}.png")
+        save(name, img)
     for old in TEXTURE_DIR.glob(".version_*"):
-        old.unlink()
+        if old != stamp:
+            old.unlink(missing_ok=True)
     stamp.touch()
     return TEXTURE_DIR

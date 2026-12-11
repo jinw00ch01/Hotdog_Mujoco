@@ -46,7 +46,7 @@ REWARDS = {
                   foot_clearance=-2.0, foot_swing=-0.25, foot_slip=-0.1, body_contact=-0.5, calf_contact=-0.2),
     "legged": dict(track_lin_xy=1.5, track_yaw=0.75, lin_vel_z=-2.0, ang_vel_xy=-0.05, torques=-2e-4, dof_acc=-2.5e-7,
                    action_rate=-0.01, feet_air_time=0.25, thigh_contact=-1.0, head_contact=-1.0, dof_pos_limits=-2.0,
-                   stand_still=-0.5),
+                   stand_still=-0.5, progress=1.0),
 }
 
 
@@ -376,7 +376,9 @@ class HotdogWalkEnv:
         air = ((self.air_time - 0.4) * first).sum(1)
         self.air_time *= ~contact
         dqd = self.qvel[:, self.leg_v]
-        moving = cmd[:, :2].norm(dim=1) > 0.1
+        cmd_speed = cmd[:, :2].norm(dim=1)
+        moving = cmd_speed > 0.1
+        along = (lin[:, :2] * cmd[:, :2]).sum(1) / cmd_speed.clamp(min=1e-6)       # 명령한 방향으로 내고 있는 속도
         part = self.part[None]
         # 몸이 지형 기울기에 나란한가
         tilt = quat_rotate_inverse(quat, self.terrain_normal)
@@ -404,6 +406,10 @@ class HotdogWalkEnv:
             thigh_contact=(self.touch & (part == 3)).sum(1).float(),
             head_contact=(self.touch & (part == 5)).sum(1).float(),
             stand_still=(dq - self.default_leg).abs().sum(1) * (~moving) * (cmd[:, 2].abs() < 0.1),
+            # 명령한 속도의 몇 할을 내고 있는가 (0~1). 속도 오차 보상(track_lin_xy)은 오차의 크기만 보므로 느린 명령일수록
+            # 서 있어도 점수가 거의 같다 (0.3 m/s 명령에 서 있으면 70%). 그래서 가파른 계단에서는 느린 명령을 받으면
+            # 첫 단 앞에서 서 버리는 쪽으로 배웠다. 이 항은 명령의 크기와 상관없이 서 있으면 0, 다 내면 1 이다.
+            progress=(along / cmd_speed.clamp(min=0.1)).clamp(0.0, 1.0) * moving,
         )
         self.last_dof_vel = dqd.clone()
         return {k: r[k] for k in self.cfg.rewards}

@@ -13,6 +13,7 @@ void PathFollower::set_path(std::vector<Vec2> path, const FollowParams& params) 
   index_ = 0;
   along_ = 0.0;
   cross_ = 0.0;
+  have_start_ = false;
   done_ = path_.empty();
 }
 
@@ -36,18 +37,47 @@ Command PathFollower::update(Vec2 pos, double yaw) {
   return p_.waypoints ? update_waypoints(pos, yaw) : update_pursuit(pos, yaw);
 }
 
+constexpr double kWaypointTurn = 0.35;   // 점 따라가기: 방향 오차가 이보다 크면 제자리에서 돈다 (rad)
+
 Command PathFollower::update_waypoints(Vec2 pos, double yaw) {
   const int n = static_cast<int>(path_.size());
-  while (index_ < n && dist(path_[index_], pos) < p_.reach) ++index_;
+  if (!have_start_) {
+    start_ = pos;
+    have_start_ = true;
+  }
+  // 점에 닿았거나, 앞 점에서 그 점으로 가는 선을 따라 이미 지나쳤으면 다음 점으로 넘어간다
+  auto passed = [&](int i) {
+    if (dist(path_[i], pos) < p_.reach) return true;
+    const Vec2 a = i > 0 ? path_[i - 1] : start_;
+    const Vec2 seg = path_[i] - a;
+    const double len = norm(seg);
+    return len > 1e-6 && ((pos.x - a.x) * seg.x + (pos.y - a.y) * seg.y) / len >= len;
+  };
+  while (index_ < n && passed(index_)) ++index_;
   if (index_ >= n) {
     done_ = true;
     return {};
   }
-  const Vec2 d = path_[index_] - pos;
+  // 점을 곧장 바라보지 않고, 앞 점과 잇는 선 위에서 lookahead 앞을 바라본다. 모퉁이를 돌고 나서 선(계단 구간의
+  // 가운데)으로 돌아오게 하려는 것이다. 점만 바라보면 계단참에서 돈 뒤 가운데 벽에 붙은 채로 계단에 들어선다.
+  const Vec2 a = index_ > 0 ? path_[index_ - 1] : start_;
+  const Vec2 seg = path_[index_] - a;
+  const double len = norm(seg);
+  Vec2 target = path_[index_];
+  cross_ = 0.0;
+  if (len > 1e-6) {
+    const Vec2 u = seg * (1.0 / len);
+    const double t = clamp((pos.x - a.x) * u.x + (pos.y - a.y) * u.y, 0.0, len);
+    cross_ = (pos.x - a.x) * u.y - (pos.y - a.y) * u.x;
+    target = a + u * std::min(len, t + p_.lookahead);
+  }
+  const Vec2 d = target - pos;
   const double err = wrap(std::atan2(d.y, d.x) - yaw);
   Command cmd;
   cmd.wz = clamp(p_.yaw_gain * err, -p_.max_wz, p_.max_wz);
-  cmd.vx = std::fabs(err) > 0.5 ? 0.0 : p_.speed * std::cos(err);
+  // 서 있거나 제 속도로 가거나 둘 중 하나다. 방향이 조금 틀어졌다고 속도를 줄이면 (speed * cos(err)) 느린 명령에서
+  // 서 버리던 예전 보행 정책이 계단 첫 단에서 멈췄다 (README 의 "계단에서 굳던 버그").
+  cmd.vx = std::fabs(err) > kWaypointTurn ? 0.0 : p_.speed;
   return cmd;
 }
 

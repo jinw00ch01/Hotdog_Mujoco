@@ -35,24 +35,51 @@ def stair_route(cfg: BuildingConfig, start_floor: int, end_floor: int) -> list[t
 
 
 class RouteFollower:
-    """점들을 차례로 따라가는 속도 명령. 방향이 많이 틀어져 있으면 제자리에서 먼저 돈다."""
+    """점들을 차례로 따라가는 속도 명령 (C++ 의 PathFollower::update_waypoints 와 같다).
 
-    def __init__(self, points, speed: float = 0.6, reach: float = 0.35):
+    점을 곧장 바라보지 않고 앞 점과 잇는 선 위에서 lookahead 앞을 바라본다. 그래야 계단참에서 돈 뒤 계단 구간의
+    가운데로 돌아온다. 방향이 많이 틀어져 있으면 제자리에서 먼저 돌고, 걸을 때는 늘 제 속도다.
+    """
+
+    def __init__(self, points, speed: float = 0.7, reach: float = 0.25, turn: float = 0.35, lookahead: float = 0.6):
         self.points = [np.asarray(p, dtype=float) for p in points]
-        self.speed, self.reach = speed, reach
+        self.speed, self.reach, self.turn, self.lookahead = speed, reach, turn, lookahead
         self.index = 0
+        self.start: np.ndarray | None = None
 
     @property
     def done(self) -> bool:
         return self.index >= len(self.points)
 
+    def _segment(self, i: int):
+        a = self.points[i - 1] if i > 0 else self.start
+        seg = self.points[i] - a
+        return a, seg, float(np.linalg.norm(seg))
+
+    def _passed(self, i: int, p: np.ndarray) -> bool:
+        if np.linalg.norm(self.points[i] - p) < self.reach:
+            return True
+        a, seg, length = self._segment(i)
+        return length > 1e-6 and float((p - a) @ seg) / length >= length
+
     def command(self, pos: np.ndarray, yaw: float) -> np.ndarray:
-        while not self.done and np.linalg.norm(self.points[self.index] - pos[:2]) < self.reach:
+        p = np.asarray(pos[:2], dtype=float)
+        if self.start is None:
+            self.start = p.copy()
+        while not self.done and self._passed(self.index, p):
             self.index += 1
         if self.done:
             return np.zeros(3)
-        d = self.points[self.index] - pos[:2]
+        a, seg, length = self._segment(self.index)
+        target = self.points[self.index]
+        if length > 1e-6:
+            u = seg / length
+            t = float(np.clip((p - a) @ u, 0.0, length))
+            target = a + u * min(length, t + self.lookahead)
+        d = target - p
         err = math.remainder(math.atan2(d[1], d[0]) - yaw, math.tau)
         wz = float(np.clip(2.0 * err, -1.0, 1.0))
-        vx = 0.0 if abs(err) > 0.5 else self.speed * math.cos(err)
+        # 서 있거나 제 속도로 가거나 둘 중 하나. 방향 오차만큼 속도를 줄이면 느린 명령에서 서 버리던 예전 보행 정책이
+        # 계단 첫 단에서 멈췄다
+        vx = 0.0 if abs(err) > self.turn else self.speed
         return np.array([vx, 0.0, wz])

@@ -165,6 +165,7 @@ def main():
     ap.add_argument("--preset", choices=("legged", "mjlab"), default="legged", help="보상과 넘어짐 판정 묶음")
     ap.add_argument("--no-lin-vel", action="store_true", help="정책 관측에서 몸통 속도를 뺀다")
     ap.add_argument("--entropy", type=float, default=0.003, help="PPO 엔트로피 계수 (탐색 잡음을 키우려는 힘)")
+    ap.add_argument("--fresh-levels", action="store_true", help="--resume 때 난이도 배치는 이어받지 않고 쉬운 칸에서 다시 시작")
     args = ap.parse_args()
 
     if args.export:
@@ -204,6 +205,9 @@ def main():
             env.load_levels(log_dir / "levels.pt")
     elif args.resume:
         runner.load(str(args.resume), load_cfg={"actor": True, "critic": True, "optimizer": True, "iteration": False})
+        levels = args.resume.parent / "levels.pt"       # 그 학습이 끝났을 때의 난이도 배치에서 이어 간다
+        if levels.exists() and not args.fresh_levels:
+            env.load_levels(levels)
     save = runner.save
 
     def save_with_levels(path, *a, **kw):             # 체크포인트마다 로봇들의 난이도 배치도 저장

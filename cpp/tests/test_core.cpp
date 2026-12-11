@@ -167,12 +167,21 @@ static void test_follower() {
   // 점 따라가기 (계단)
   FollowParams wp;
   wp.waypoints = true;
-  wp.reach = 0.35;
+  wp.reach = 0.25;
   f.set_path({{0, 0}, {3, 0}, {3, 1.4}, {0, 1.4}}, wp);
   Robot s{{-0.5, 0.1}, 0.3};
-  for (steps = 0; steps < 5000 && !f.done(); ++steps) s.move(f.update(s.pos, s.yaw), 0.02);
+  double off_line = 0.0;      // 모퉁이를 돌고 0.75 m 지난 뒤부터(계단 첫 단) 마지막 선에서 벗어난 거리
+  bool slowed = false;
+  for (steps = 0; steps < 5000 && !f.done(); ++steps) {
+    const Command c = f.update(s.pos, s.yaw);
+    if (c.vx != 0.0 && std::fabs(c.vx - wp.speed) > 1e-9) slowed = true;
+    s.move(c, 0.02);
+    if (f.index() == 3 && s.pos.x < 2.25) off_line = std::max(off_line, std::fabs(s.pos.y - 1.4));
+  }
   CHECK(f.done());
-  CHECK(dist(s.pos, {0, 1.4}) < 0.4);
+  CHECK(dist(s.pos, {0, 1.4}) < 0.3);
+  CHECK(off_line < 0.1);
+  CHECK(!slowed);             // 서 있거나 제 속도이거나: 느린 명령은 내지 않는다
 }
 
 // 층 둘짜리 가짜 건물에서 임무 전체를 돌린다. 불은 가까이에서 보일 때만 감지되고, 물을 3 초 맞으면 꺼진다.

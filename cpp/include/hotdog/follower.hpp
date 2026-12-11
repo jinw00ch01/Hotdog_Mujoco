@@ -2,7 +2,8 @@
 //
 // 두 가지 방식이 있다.
 //   추종 (기본): 길 위에서 앞쪽 lookahead 만큼 떨어진 점을 바라보며 간다. 층 안을 다닐 때 쓴다.
-//   점 따라가기: 점을 하나씩 차례로 밟는다. 방향이 많이 틀어져 있으면 제자리에서 먼저 돈다. 계단에서 쓴다.
+//   점 따라가기: 점을 하나씩 차례로 밟는다. 점과 점을 잇는 선 위에서 lookahead 앞을 바라보고, 방향이 많이 틀어져
+//               있으면 제자리에서 먼저 돈다. 옆걸음과 감속이 없다. 계단에서 쓴다.
 #pragma once
 
 #include <vector>
@@ -14,7 +15,7 @@ namespace hotdog {
 struct FollowParams {
   bool waypoints = false;      // true 면 점 따라가기
   double speed = 0.7;          // 걷는 속도 (m/s)
-  double lookahead = 0.6;      // 추종: 바라보는 점까지의 길 위 거리 (m)
+  double lookahead = 0.6;      // 바라보는 점까지의 길 위 거리 (m)
   double reach = 0.25;         // 이 거리 안에 들면 닿은 것으로 본다 (m)
   double yaw_gain = 2.0;
   double max_wz = 1.0;         // rad/s
@@ -46,6 +47,8 @@ class HOTDOG_API PathFollower {
   int index_ = 0;
   double along_ = 0.0;         // 추종: 길 위에서 지금 있는 곳
   double cross_ = 0.0;
+  Vec2 start_;                 // 점 따라가기: 길을 받고 처음 있던 자리 (첫 점까지의 선의 시작)
+  bool have_start_ = false;
   bool done_ = true;
 };
 

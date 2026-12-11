@@ -48,7 +48,7 @@ struct MissionConfig {
   int top_floor = 10;              // 이 층까지 수색한다
   bool return_home = true;         // 다 끝나면 1층 출입구 밖으로 돌아온다
   double walk_speed = 0.7;         // m/s
-  double stair_speed = 0.6;        // m/s
+  double stair_speed = 0.7;        // m/s. 0.6 아래에서는 예전 보행 정책이 계단 첫 단에서 서 버렸다
   double turn_rate = 1.0;          // 제자리에서 둘러볼 때의 회전 속도 (rad/s)
   double robot_radius = 0.30;      // m
   double standoff = 2.2;           // 불에서 이만큼 떨어져 선다 (m)
