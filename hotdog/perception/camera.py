@@ -47,21 +47,23 @@ class Seen:
     box: tuple[int, int, int, int]     # 그림 안의 상자 (왼쪽, 위, 오른쪽, 아래 픽셀)
     pixels: int
     distance: float                    # 카메라에서의 거리 (m)
+    floor: int = 0                     # 있는 층 (옥상은 꼭대기 층 + 1)
+    camera: str = ""                   # 찍은 카메라 이름
+    outside: bool = False              # 건물 밖에 있는 것 (창밖으로 새는 연기)
 
     def detection(self) -> Detection:
         return Detection(self.kind, self.x, self.y, self.z, self.size)
 
 
 class CameraDetector:
-    def __init__(self, scene: Scene, width: int = WIDTH, height: int = HEIGHT):
+    def __init__(self, scene: Scene, width: int = WIDTH, height: int = HEIGHT, camera: str | None = None):
         self.scene, self.width, self.height = scene, width, height
         m = scene.model
         self.renderer = SegmentationRenderer(m, width, height)
         self._water = WaterPool(m).geoms            # 물 구슬과 김은 뒤가 비쳐 보이는 것이라 세그멘테이션에서 뺀다
         self._color: FilamentRenderer | None = None             # 컬러 그림은 달라고 할 때만 만든다
-        self.cam_name = scene.robot.body_cam
+        self.cam_name = camera or scene.robot.body_cam
         self.cam = m.camera(self.cam_name).id
-        self.focal = (height / 2) / math.tan(math.radians(float(m.cam_fovy[self.cam])) / 2)     # 픽셀
         # geom 번호 → 개체 번호 (불꽃 · 연기 · 사람이 아니면 -1). 맨 앞 칸은 "아무것도 없음"(-1) 자리다.
         self.kinds: list[int] = []
         self.names: list[str] = []
@@ -95,53 +97,59 @@ class CameraDetector:
         self.renderer = self._color = None
 
     # --- 그림에서 찾기 ---------------------------------------------------------
-    def observe(self, data: mujoco.MjData) -> list[Seen]:
-        """지금 Body 카메라에 보이는 불 · 연기 · 사람."""
-        W, H, f = self.width, self.height, self.focal
+    def _visible(self, data: mujoco.MjData, cam: int, hide: np.ndarray, min_pixels: dict[int, int]):
+        """카메라 cam 에 찍힌 개체마다 (개체 번호, 보이는 면의 점들 (N, 3), 그림 속 상자, 픽셀 수, 카메라 자리)."""
+        W, H = self.width, self.height
         m = self.scene.model
-        ids = self.renderer.render(data, self.cam, hide=self._water)
-        self.frames += 1
+        f = (H / 2) / math.tan(math.radians(float(m.cam_fovy[cam])) / 2)        # 초점 거리 (픽셀)
+        ids = self.renderer.render(data, cam, hide=hide)
         inst = self._lut[ids + 1]
         vv, uu = np.nonzero(inst >= 0)
+        if not len(vv):
+            return
+        ii = inst[vv, uu]
+        pos = data.cam_xpos[cam].copy()
+        rot = data.cam_xmat[cam].reshape(3, 3)        # 카메라는 자기 -z 를 보고, x 가 오른쪽, y 가 위
+        counts = np.bincount(ii, minlength=len(self.kinds))
+        for k in np.nonzero(counts)[0]:
+            if counts[k] < min_pixels[self.kinds[k]]:
+                continue
+            sel = np.nonzero(ii == k)[0]
+            us, vs = uu[sel], vv[sel]
+            pick = sel[np.linspace(0, len(sel) - 1, min(len(sel), SAMPLES)).astype(int)]
+            # 고른 픽셀을 지나는 광선과 그 픽셀에 찍힌 도형이 만나는 점
+            rays = np.stack([(uu[pick] + 0.5 - W / 2) / f, -(vv[pick] + 0.5 - H / 2) / f, -np.ones(len(pick))], 1)
+            rays = (rays / np.linalg.norm(rays, axis=1, keepdims=True)) @ rot.T
+            p = []
+            for ray, g in zip(rays, ids[vv[pick], uu[pick]]):
+                t = mujoco.mju_rayGeom(data.geom_xpos[g], data.geom_xmat[g], m.geom_size[g], pos, ray,
+                                       int(m.geom_type[g]))
+                if t > 0:
+                    p.append(pos + t * ray)
+            if len(p) < 8:
+                continue
+            box = (int(us.min()), int(vs.min()), int(us.max()) + 1, int(vs.max()) + 1)
+            yield int(k), np.array(p), box, int(counts[k]), pos
+
+    def observe(self, data: mujoco.MjData) -> list[Seen]:
+        """지금 Body 카메라에 보이는 불 · 연기 · 사람."""
+        cfg = self.scene.cfg
+        base_z = self.scene.robot.base_pos(data)[2]
+        floor = int(np.clip(round((base_z - 0.3) / cfg.floor_height) + 1, 1, cfg.roof_level))
+        z0 = cfg.floor_z(floor)
+        self.frames += 1
         out: list[Seen] = []
-        if len(vv):
-            ii = inst[vv, uu]
-            pos = data.cam_xpos[self.cam].copy()
-            rot = data.cam_xmat[self.cam].reshape(3, 3)        # 카메라는 자기 -z 를 보고, x 가 오른쪽, y 가 위
-            cfg = self.scene.cfg
-            base_z = self.scene.robot.base_pos(data)[2]
-            floor = int(np.clip(round((base_z - 0.3) / cfg.floor_height) + 1, 1, cfg.floors))
-            z0 = cfg.floor_z(floor)
-            counts = np.bincount(ii, minlength=len(self.kinds))
-            for k in np.nonzero(counts)[0]:
-                kind = self.kinds[k]
-                if counts[k] < MIN_PIXELS[kind]:
-                    continue
-                sel = np.nonzero(ii == k)[0]
-                us, vs = uu[sel], vv[sel]
-                pick = sel[np.linspace(0, len(sel) - 1, min(len(sel), SAMPLES)).astype(int)]
-                # 고른 픽셀을 지나는 광선과 그 픽셀에 찍힌 도형이 만나는 점
-                rays = np.stack([(uu[pick] + 0.5 - W / 2) / f, -(vv[pick] + 0.5 - H / 2) / f, -np.ones(len(pick))], 1)
-                rays = (rays / np.linalg.norm(rays, axis=1, keepdims=True)) @ rot.T
-                p = []
-                for ray, g in zip(rays, ids[vv[pick], uu[pick]]):
-                    t = mujoco.mju_rayGeom(data.geom_xpos[g], data.geom_xmat[g], m.geom_size[g], pos, ray,
-                                           int(m.geom_type[g]))
-                    if t > 0:
-                        p.append(pos + t * ray)
-                if len(p) < 8:
-                    continue
-                p = np.array(p)
-                dist = float(np.median(np.linalg.norm(p - pos, axis=1)))
-                zmid = float(np.median(p[:, 2]))
-                if dist > MAX_RANGE[kind] or not (z0 - 0.3 < zmid < z0 + cfg.floor_height):
-                    continue                # 너무 멀거나, 계단실 너머로 보이는 다른 층의 것
-                x, y, size = self._locate(kind, p, pos)
-                if kind == SMOKE and size < SMOKE_MIN_SIZE:
-                    continue                # 문틈으로 귀퉁이만 보인 연기는 중심을 알 수 없다
-                box = (int(us.min()), int(vs.min()), int(us.max()) + 1, int(vs.max()) + 1)
-                out.append(Seen(kind, self.names[k], x, y, zmid, size, box, int(counts[k]), dist))
-                self.seen.add(self.names[k])
+        for k, p, box, count, pos in self._visible(data, self.cam, self._water, MIN_PIXELS):
+            kind = self.kinds[k]
+            dist = float(np.median(np.linalg.norm(p - pos, axis=1)))
+            zmid = float(np.median(p[:, 2]))
+            if dist > MAX_RANGE[kind] or not (z0 - 0.3 < zmid < z0 + cfg.floor_height):
+                continue                # 너무 멀거나, 계단실 너머로 보이는 다른 층의 것
+            x, y, size = self._locate(kind, p, pos)
+            if kind == SMOKE and size < SMOKE_MIN_SIZE:
+                continue                # 문틈으로 귀퉁이만 보인 연기는 중심을 알 수 없다
+            out.append(Seen(kind, self.names[k], x, y, zmid, size, box, count, dist, floor, self.cam_name))
+            self.seen.add(self.names[k])
         self.last = out
         return out
 

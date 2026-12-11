@@ -11,6 +11,7 @@
 #include "hotdog/grid_map.hpp"
 #include "hotdog/mission.hpp"
 #include "hotdog/planner.hpp"
+#include "hotdog/scout.hpp"
 #include "hotdog/water.hpp"
 
 using namespace hotdog;
@@ -691,6 +692,127 @@ static void test_water() {
   CHECK(hd_sizeof(7) == static_cast<int>(sizeof(hd_water_config)) && hd_sizeof(8) == static_cast<int>(sizeof(hd_water_stats)));
 }
 
+// 정찰 드론: 점 하나가 목표로 곧게 날아간다고 치고, 외벽 앞에서 높이가 비슷할 때만 그 층의 것이 보인다고 친다.
+static void test_scout() {
+  std::printf("scout\n");
+  ScoutConfig cfg;
+  Scout scout(cfg);
+  CHECK(scout.state() == ScoutState::Idle);
+  const Vec2 pad{22.4, -6.0};
+  scout.start(pad, 0.0);
+  struct Thing {
+    Kind kind;
+    double x, y;
+    int floor;
+    bool outside;
+  };
+  const std::vector<Thing> things = {
+      {Kind::Fire, 5.0, 3.0, 6, false},   {Kind::Fire, 15.0, 2.0, 6, false},   {Kind::Smoke, 5.3, 2.8, 6, false},
+      {Kind::Fire, 20.0, 4.0, 8, false},  {Kind::Person, 8.0, 2.0, 3, false},  {Kind::Person, 12.0, 7.0, 11, false},
+      {Kind::Smoke, 6.0, -0.5, 6, true}};
+  double x = pad.x, y = pad.y, z = 0.0, t = 0.0, last_progress = 0.0;
+  const double dt = 0.02;
+  bool monotone = true, ghost_sent = false;
+  std::vector<ScoutState> states;
+  ScoutOutput out;
+  for (int tick = 0; t < 200.0 && !scout.scan_done(); ++tick, t += dt) {
+    std::vector<ScoutDetection> det;
+    const bool fresh = tick % 10 == 0;                    // 인식은 5 Hz
+    if (fresh) {
+      for (const Thing& th : things) {
+        const double tz = (th.floor - 1) * cfg.floor_height + 1.2;
+        const bool roof = th.floor > cfg.floors;
+        const bool visible = roof ? (y > 0.0 && z > tz) : (y < -5.0 && std::abs(z - tz) < 4.0);
+        if (!visible) continue;
+        ScoutDetection d;
+        const double jitter = 0.25 * std::sin(0.7 * tick + th.x);      // 볼 때마다 위치 어림이 조금 흔들린다
+        d.kind = th.kind;
+        d.x = th.x + jitter, d.y = th.y - jitter, d.z = tz, d.size = 0.6;
+        d.floor = th.floor;
+        d.outside = th.outside;
+        if (th.outside && z > tz + 1.0) d.floor = th.floor + 1;        // 위에서 보면 아래가 가려 한 층 높게 보인다
+        if (th.outside && z > tz + 3.0) d.floor = 0;                   // 아래쪽이 그림 밖으로 잘렸다
+        det.push_back(d);
+      }
+      if (!ghost_sent && z > 4.0) {                       // 한 번만 보이는 헛것
+        ScoutDetection g;
+        g.kind = Kind::Fire, g.x = 10.0, g.y = 3.0, g.z = 3.5, g.size = 0.4, g.floor = 2;
+        det.push_back(g);
+        ghost_sent = true;
+      }
+    }
+    ScoutInput in;
+    in.time = t, in.x = x, in.y = y, in.z = z;
+    in.det = det.data(), in.n_det = static_cast<int>(det.size()), in.det_fresh = fresh;
+    out = scout.step(in);
+    if (states.empty() || states.back() != out.state) states.push_back(out.state);
+    if (out.progress + 1e-9 < last_progress) monotone = false;
+    last_progress = out.progress;
+    CHECK(std::abs(out.yaw - kPi / 2) < 1e-9);
+    const double dx = out.x - x, dy = out.y - y, dz = out.z - z;
+    const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const double step = std::min(d, out.speed * dt);
+    if (d > 1e-9) x += dx / d * step, y += dy / d * step, z += dz / d * step;
+    CHECK(z < cfg.floors * cfg.floor_height + cfg.roof_height + 0.5);
+    if (y > -1.0) CHECK(z > cfg.floors * cfg.floor_height + 2.0);       // 건물 위는 옥상보다 넉넉히 높이 지난다
+  }
+  CHECK(scout.scan_done());
+  CHECK(t < 60.0);                                        // 열 층과 옥상을 한 바퀴 도는 데 1분이 안 걸린다
+  CHECK(monotone);
+  CHECK(last_progress > 0.999);
+  const std::vector<ScoutState> expect = {ScoutState::Takeoff, ScoutState::Ascend, ScoutState::Roof,
+                                          ScoutState::Descend, ScoutState::Watch};
+  CHECK(states == expect);
+  CHECK((scout.fire_floors() == std::vector<int>{6, 8}));
+  int fires = 0, people = 0, smokes = 0, plumes = 0, unconfirmed = 0, plume_floor = -1, roof_people = 0;
+  for (const Sighting& s : scout.sightings()) {
+    if (!s.confirmed) {
+      ++unconfirmed;
+      CHECK(s.floor == 2);
+      continue;
+    }
+    if (s.outside) ++plumes, plume_floor = s.floor;
+    else if (s.kind == Kind::Fire) ++fires;
+    else if (s.kind == Kind::Person) ++people, roof_people += s.floor == cfg.floors + 1;
+    else ++smokes;
+  }
+  CHECK(fires == 3);              // 6층의 두 불은 따로, 흔들리는 어림은 하나로
+  CHECK(smokes == 1);
+  CHECK(people == 2);
+  CHECK(roof_people == 1);
+  CHECK(plumes == 1);
+  CHECK(plume_floor == 6);        // 위에서는 7층으로 보였지만 가장 낮게 본 층을 믿는다
+  CHECK(unconfirmed == 1);        // 한 번만 보인 헛것은 믿지 않는다
+  const std::vector<FloorSummary> sum = scout.summary();
+  CHECK(sum.size() == 4);         // 3층(사람), 6층, 8층, 옥상
+  for (const FloorSummary& f : sum) {
+    if (f.floor == 6) CHECK(f.fires == 2 && f.smokes == 1 && f.plumes == 1 && f.people == 0);
+    if (f.floor == 8) CHECK(f.fires == 1);
+    CHECK(f.floor != 2);
+  }
+  int floor_events = 0, done_events = 0;
+  ScoutEvent e;
+  while (scout.poll_event(e)) {
+    floor_events += e.type == ScoutEventType::FireFloor;
+    done_events += e.type == ScoutEventType::ScanDone;
+  }
+  CHECK(floor_events == 2);
+  CHECK(done_events == 1);
+  // 정찰이 끝나면 불이 난 층들의 가운데 높이에서 지켜본다. 그 뒤에 새로 보인 불은 화재 층을 바꾸지 않는다.
+  CHECK(std::abs(out.y + cfg.watch_distance) < 1e-9);
+  CHECK(std::abs(out.z - 0.5 * ((6 - 0.5) + (8 - 0.5)) * cfg.floor_height) < 1e-6);
+  for (int k = 0; k < 10; ++k) {
+    ScoutDetection late;
+    late.kind = Kind::Fire, late.x = 12.0, late.y = 3.0, late.z = 9.0, late.size = 0.5, late.floor = 4;
+    ScoutInput in;
+    in.time = t + 0.2 * k, in.x = x, in.y = y, in.z = z;
+    in.det = &late, in.n_det = 1, in.det_fresh = true;
+    scout.step(in);
+  }
+  CHECK((scout.fire_floors() == std::vector<int>{6, 8}));
+  CHECK(scout.sightings().back().confirmed && scout.sightings().back().floor == 4);
+}
+
 int main() {
   test_grid();
   test_planner();
@@ -701,6 +823,7 @@ int main() {
   test_stairs_stall();
   test_fall_and_aim();
   test_water();
+  test_scout();
   if (g_failed != 0) {
     std::printf("%d check(s) failed\n", g_failed);
     return 1;

@@ -76,6 +76,8 @@ def print_summary(s: dict, wall: float) -> None:
     """MissionRunner.summary() 의 결과를 사람이 읽게 적는다. wall: 실제로 걸린 시간 (초)."""
     print(f"\n결과: {s['state']}  (모의 시간 {s['time']:.0f} 초 = {s['time'] / 60:.1f} 분, 실제 {wall:.0f} 초, "
           f"걸은 거리 {s['distance']:.0f} m)")
+    if s.get("scout") and s["scout"].get("scan_time") is not None:
+        print(f"  드론 정찰 {s['scout']['scan_time']:.0f} 초 + 로봇 임무 {s['mission_time']:.0f} 초")
     print(f"  불: {s['fires_total']}곳 가운데 {s['fires_found']}곳 발견, {s['fires_out']}곳 꺼짐"
           f" (포기 {s['fires_gave_up']}, 꺼졌다고 잘못 판단 {s['fires_wrongly_believed_out']},"
           f" 헛것이나 두 번 센 것 {s['fires_extra']}, 위치 오차 평균 {s['fire_position_error']:.2f} m)")

@@ -7,21 +7,26 @@
     python scripts/view.py --seed 1        # 화재 시나리오를 고정 (6층과 8층에 불). --scenario all 은 모든 층에 불
     python scripts/view.py --cutaway       # 외벽을 반투명하게 (계단실이 보인다)
     python scripts/view.py --lidar         # 라이다 점 표시 + IMU 값 출력
-    python scripts/view.py --view chase    # free(자유 시점) | chase(추적 카메라) | body(정면 Body 카메라)
+    python scripts/view.py --view chase    # free(자유 시점) | chase(추적 카메라) | body(정면 Body 카메라) | drone(드론 카메라)
     python scripts/view.py --fast          # 천장등 그림자를 꺼서 더 빠르게
     python scripts/view.py --classic       # 예전 MuJoCo 기본 뷰어(고전 OpenGL)로 보기
     python scripts/view.py --stand         # 학습한 보행 정책 대신 제자리 서 있기 제어기
-    python scripts/view.py --mission       # 수색 · 진압 임무를 바로 시작 (--view chase 와 함께 보면 좋다)
+    python scripts/view.py --mission       # 드론 정찰 → 수색 · 진압 임무를 바로 시작 (--view chase 와 함께 보면 좋다)
+    python scripts/view.py --scout --view drone --boxes   # 드론만 띄워서 드론 카메라와 감지 상자를 본다
     python scripts/view.py --view body --boxes   # Body 카메라 시점에 감지 상자(불 · 연기 · 사람)를 그린다
 
 조작: 왼쪽 드래그 회전, 오른쪽 드래그 이동(Shift 를 누르면 위아래), 휠 확대/축소.
 키: 1~9, 0 로봇을 그 층으로 (0 은 10층) · PageUp/PageDown 한 층 위/아래 · E 출입구 앞 · S 1층 계단 앞
-    C 시점 바꾸기 (자유 → 추적 → Body) · F 로봇 따라가기 · L 라이다 점 켜고 끄기 · Esc 종료
-    B Body 카메라 시점에서 감지 상자 켜고 끄기
+    C 시점 바꾸기 (자유 → 추적 → Body → 드론) · F 로봇 따라가기 · L 라이다 점 켜고 끄기 · Esc 종료
+    B Body 카메라 · 드론 카메라 시점에서 감지 상자 켜고 끄기
 걷기 (policies/walk.npz 가 있을 때): 방향키 ↑↓ 앞뒤, ←→ 제자리 회전, Shift+←→ 옆걸음, 누르는 동안만 움직인다.
     U 계단으로 한 층 올라가기 · D 한 층 내려가기 (계단 앞에서 누른다, 방향키를 누르면 멈춘다)
 물대포: Space 를 누르고 있는 동안 정면으로 물을 쏜다 (2.5 m 앞 바닥쯤에 떨어진다). 불에 맞으면 불이 줄다가 꺼진다.
-임무: M 을 누르면 지금 있는 층부터 수색 · 진압 임무를 시작한다. 다시 누르면 잠깐 멈추고, 또 누르면 이어 간다.
+드론: R 을 누르면 정찰 드론이 떠서 건물 남쪽 외벽을 1층부터 옥상까지 훑고, 불이 난 층을 알린 뒤 건물 앞에 떠서 지켜본다.
+    드론 시점에서는 앞 카메라가 보이고, 옥상 위를 지날 때는 아래 카메라로 바뀐다.
+임무: M 을 누르면 수색 · 진압 임무를 시작한다. 1층에 있고 드론이 아직 정찰하지 않았으면 드론이 먼저 정찰하고,
+    드론이 찾은 층으로 로봇이 출발한다 (기다리는 중에 M 을 한 번 더 누르면 바로 출발한다. --no-scout 는 드론 없이).
+    다른 층에 있으면 그 층부터 바로 시작한다. 임무 중에 다시 누르면 잠깐 멈추고, 또 누르면 이어 간다.
     방향키를 누르면 임무가 멈추고 직접 조종한다. 로봇을 다른 곳으로 옮기면(숫자 키 등) 임무는 끝난다.
     기본 뷰어(--classic)에서는 방향키를 누를 때마다 속도가 조금씩 바뀌고 End 키로 멈춘다.
 """
@@ -73,6 +78,8 @@ class Simulation:
         self.route: RouteFollower | None = None
         self.mission = None                     # MissionRunner (임무를 시작하면 만든다)
         self.mission_paused = False
+        self.mission_pending = False            # 드론이 정찰을 마치면 임무를 시작한다
+        self.scout = None                       # ScoutRunner (드론을 띄우면 만든다)
         self.show_boxes = args.boxes            # Body 카메라 시점에 감지 상자를 그릴지
         self._detector = None                   # 임무 밖에서 상자를 그릴 때 쓰는 카메라 감지기
         self._seen, self._seen_at = [], -1.0
@@ -109,30 +116,64 @@ class Simulation:
                 print("로봇을 옮겨서 임무를 끝냅니다.", flush=True)
                 self.mission.close()
                 self.mission = None
+            if self.scout is not None:          # 장면을 처음으로 되돌리면 드론도 이착륙장으로 돌아간다
+                print("드론은 이착륙장으로 돌아갑니다.", flush=True)
+                self.scout.close()
+                self.scout = None
+            self.mission_pending = False
             self.rebase()
             return True
         return False
+
+    def launch_scout(self) -> bool:
+        """정찰 드론을 띄운다. 이미 떠 있으면 그대로 둔다."""
+        if self.scout is not None or self.scene.drone is None:
+            return False
+        from hotdog.mission.scout import ScoutRunner
+
+        self.scout = ScoutRunner(self.scene, animator=self.animator)
+        self.scout.start()
+        self.rebase()
+        return True
 
     def toggle_mission(self):
         """임무 시작 / 잠깐 멈춤 / 이어 가기."""
         if not self.walking:
             print("임무에는 보행 정책이 필요합니다.", flush=True)
             return
-        if self.mission is None or self.mission.finished:
-            from hotdog.mission.runner import MissionRunner
-
-            self.route = None
-            if self.mission is not None:        # 다시 시작: 꺼진 불을 되살린다
-                self.mission.close()
-                self.fires.reset()
-                self.water.reset()
-            self.mission = MissionRunner(self.scene, controller=self.controller, animator=self.animator,
-                                         detector=self.args.detector, fires=self.fires, water=self.water)
-            self.mission.start()
-            self.mission_paused = False
-            self.rebase()
+        if self.mission_pending:                # 드론을 기다리던 중에 한 번 더: 바로 출발한다
+            self.start_mission()
+        elif self.mission is None or self.mission.finished:
+            scouted = self.scout is not None and self.scout.scan_done
+            if (not self.args.no_scout and not scouted and self.floor == 1 and self.scene.drone is not None
+                    and self.scene.scenario.fire_floors):
+                self.launch_scout()
+                self.mission_pending = True
+                print("드론이 정찰을 마치면 임무를 시작합니다 (M 을 한 번 더 누르면 바로 출발).", flush=True)
+            else:
+                self.start_mission()
         else:
             self.pause_mission(not self.mission_paused)
+
+    def start_mission(self):
+        """임무를 시작한다. 드론이 찾은 화재 층이 있으면 그 층들을, 없으면 시나리오가 아는 화재 층을 수색한다."""
+        from hotdog.mission.runner import MissionRunner
+
+        self.mission_pending = False
+        self.route = None
+        if self.mission is not None:            # 다시 시작: 꺼진 불을 되살린다
+            self.mission.close()
+            self.fires.reset()
+            self.water.reset()
+        found = self.scout.fire_floors() if self.scout is not None and not self.args.no_scout else []
+        self.mission = MissionRunner(self.scene, controller=self.controller, animator=self.animator,
+                                     detector=self.args.detector, fires=self.fires, water=self.water,
+                                     targets=found or None)
+        print(f"수색할 층: {', '.join(f'{f}층' for f in self.mission.targets)}"
+              + (" (드론이 찾은 층)" if found else ""), flush=True)
+        self.mission.start()
+        self.mission_paused = False
+        self.rebase()
 
     def pause_mission(self, paused: bool):
         if self.mission is None or self.mission.finished or paused == self.mission_paused:
@@ -192,9 +233,14 @@ class Simulation:
             if self.route.done:
                 self.route = None
                 print(f"도착: {self.floor}층", flush=True)
+        if self.mission_pending and self.scout is not None and self.scout.scan_done:
+            self.start_mission()                # 드론이 정찰을 마쳤다: 찾은 층으로 출발
         while d.time - self.sim0 < time.time() - self.wall0 and steps < 50:
+            if self.scout is not None:
+                self.scout.control()            # 드론의 정찰 판단과 비행 제어
             if self.mission is not None and not self.mission_paused and not self.mission.finished:
-                self.mission.step()             # 임무 상태기계가 속도 명령과 물대포를 정한다
+                self.mission.control()          # 임무 상태기계가 속도 명령과 물대포를 정한다
+                mujoco.mj_step(m, d)
             else:
                 self.controller.step(d, 0.0, self.spray_tilt if self.spraying else 0.0)
                 mujoco.mj_step(m, d)
@@ -243,9 +289,19 @@ def run_filament(args):
     cam = mujoco.MjvCamera()
     cam.lookat[:] = robot.base_pos(data)
     cam.distance, cam.azimuth, cam.elevation = 6.0, 120, -20
-    views = ["free", "chase", "body"]
+    drone = sim.scene.drone
+    views = ["free", "chase", "body"] + (["drone"] if drone is not None else [])
     cameras = {"free": cam, "chase": sim.scene.chase.name, "body": robot.body_cam}
-    labels = {"free": "FREE VIEW", "chase": "HOTDOG CHASE", "body": "BODY CAM"}
+    labels = {"free": "FREE VIEW", "chase": "HOTDOG CHASE", "body": "BODY CAM", "drone": "SCOUT DRONE"}
+    scout_names = ["IDLE", "TAKEOFF", "ASCEND", "ROOF", "DESCEND", "WATCH"]
+
+    def view_camera():
+        """지금 시점의 카메라. 드론 시점은 앞 카메라인데, 옥상 위를 지날 때는 아래 카메라다."""
+        if state["view"] != "drone":
+            return cameras[state["view"]]
+        over_roof = sim.scout is not None and sim.scout.state == core.SCOUT_ROOF
+        return drone.down_cam if over_roof else drone.front_cam
+
     state = {"view": args.view, "follow": False, "last": None, "quit": False}
 
     def on_key(_w, key, _sc, action, _mods):
@@ -266,6 +322,8 @@ def run_filament(args):
             sim.pause_mission(True)
         elif key == glfw.KEY_M:
             sim.toggle_mission()
+        elif key == glfw.KEY_R:
+            sim.launch_scout()
         elif key in (glfw.KEY_U, glfw.KEY_D):
             sim.climb(up=key == glfw.KEY_U)
         else:
@@ -302,8 +360,11 @@ def run_filament(args):
     start, frames, fps, fps_t0 = time.time(), 0, 0.0, time.time()
     help_text = "1-9,0 floor   PgUp/PgDn   E entrance   S stairs   C view   F follow   L lidar   B boxes   Esc quit"
     if sim.walking:
-        help_text = "arrows walk/turn   Shift+arrows side step   Space water   U/D stairs   M mission   " + help_text
+        help_text = ("arrows walk/turn   Shift+arrows side step   Space water   U/D stairs   M mission   R drone\n"
+                     + help_text)
     state_names = ["IDLE", "SEARCH", "SCAN", "APPROACH", "EXTINGUISH", "STAIRS", "RETURN", "DONE", "FAILED", "RECOVER"]
+    if args.scout:
+        sim.launch_scout()
     if args.mission:
         sim.toggle_mission()
     shadows = None if args.fast else LampShadows(model)
@@ -336,11 +397,18 @@ def run_filament(args):
                 renderer.resize(w, h)
             if shadows is not None:             # 그림자는 보는 곳 가까운 천장등에만
                 shadows.focus(cam.lookat if state["view"] == "free" else robot.base_pos(data))
-            image = renderer.render(data, cameras[state["view"]])
+            shown = view_camera()
+            image = renderer.render(data, shown)
             if sim.show_boxes and state["view"] == "body":
                 from hotdog.perception.camera import annotate, fit
 
                 image = np.asarray(annotate(image, sim.detections(), *fit(w, h)))
+            elif sim.show_boxes and state["view"] == "drone" and sim.scout is not None:
+                from hotdog.perception.camera import annotate, fit
+
+                det = sim.scout.detector        # 드론이 마지막으로 본 것 (정찰 중 초당 5번, 지켜볼 때 1번)
+                image = np.asarray(annotate(image, [s for s in det.last if s.camera == shown],
+                                            *fit(w, h, det.height, det.width)))
             viewport = mujoco.MjrRect(0, 0, w, h)
             mujoco.mjr_drawPixels(np.ascontiguousarray(image[::-1]).ravel(), None, viewport, context)
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,
@@ -348,14 +416,17 @@ def run_filament(args):
             walk = f"   cmd {cmd[0]:+.1f} {cmd[1]:+.1f} m/s {cmd[2]:+.1f} rad/s" if cmd is not None else ""
             mission = ""
             if sim.mission is not None:
-                from hotdog.mission import core
-
                 objs = sim.mission.core.objects()
                 fires = [o for o in objs if o.kind == core.FIRE]
                 mission = (f"\nMISSION {'PAUSED' if sim.mission_paused else state_names[sim.mission.state]}"
                            f"   fires out {sum(o.status == core.EXTINGUISHED for o in fires)}/{len(fires)}"
                            f"   people found {sum(o.kind == core.PERSON for o in objs)}"
                            f"   t {data.time:.0f} s")
+            elif sim.mission_pending:
+                mission = "\nMISSION waits for the drone"
+            if sim.scout is not None:
+                floors = ", ".join(f"{f}F" for f in sim.scout.fire_floors()) or "-"
+                mission += f"\nDRONE {scout_names[sim.scout.state]}   fire floors {floors}"
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT, viewport,
                                f"{labels[state['view']]}   {sim.floor}F{walk}{mission}", "", context)
             glfw.swap_buffers(window)
@@ -386,6 +457,8 @@ def run_classic(args):
                                     np.array(rgba, dtype=np.float32))
                 scn.ngeom += 1
 
+    if args.scout:
+        sim.launch_scout()
     if args.mission:
         sim.toggle_mission()
     with mujoco.viewer.launch_passive(model, data, key_callback=lambda key: pending.append(key)) as viewer:
@@ -427,15 +500,20 @@ def main():
                     help="random: 2~3개 층에 불 (기본). all: 모든 층에 불이 두세 곳씩 있는 예전 시나리오")
     ap.add_argument("--cutaway", action="store_true", help="외벽을 반투명하게")
     ap.add_argument("--lidar", action="store_true", help="라이다가 맞은 점을 그리고 IMU 값을 출력")
-    ap.add_argument("--view", default="free", choices=["free", "chase", "body"], help="처음 시점 (C 키로 바꾼다)")
+    ap.add_argument("--view", default="free", choices=["free", "chase", "body", "drone"],
+                    help="처음 시점 (C 키로 바꾼다)")
     ap.add_argument("--fast", action="store_true", help="천장등 그림자를 끈다 (약 2배 빠름)")
     ap.add_argument("--classic", action="store_true", help="MuJoCo 기본 뷰어(고전 OpenGL 렌더러)")
     ap.add_argument("--stand", action="store_true", help="보행 정책을 쓰지 않고 제자리에 서 있기만")
     ap.add_argument("--command", default="0,0,0", help="처음 속도 명령 '앞,옆,회전' (m/s, m/s, rad/s)")
-    ap.add_argument("--mission", action="store_true", help="수색 · 진압 임무를 바로 시작 (뷰어 안에서는 M 키)")
+    ap.add_argument("--mission", action="store_true",
+                    help="드론 정찰에 이어 수색 · 진압 임무를 바로 시작 (뷰어 안에서는 M 키)")
+    ap.add_argument("--scout", action="store_true", help="정찰 드론을 바로 띄운다 (뷰어 안에서는 R 키)")
+    ap.add_argument("--no-scout", action="store_true", help="임무를 드론 정찰 없이 시나리오가 아는 화재 층으로 시작한다")
     ap.add_argument("--detector", default="camera", choices=["camera", "truth"],
                     help="임무의 감지기. camera: Body 카메라 그림 (기본), truth: 정답 위치")
-    ap.add_argument("--boxes", action="store_true", help="Body 카메라 시점에 감지 상자를 그린다 (뷰어 안에서는 B 키)")
+    ap.add_argument("--boxes", action="store_true",
+                    help="Body 카메라 · 드론 카메라 시점에 감지 상자를 그린다 (뷰어 안에서는 B 키)")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--duration", type=float, default=0.0, help="초. 0 이면 창을 닫을 때까지")
