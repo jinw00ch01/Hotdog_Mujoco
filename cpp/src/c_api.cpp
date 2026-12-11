@@ -11,6 +11,7 @@ using namespace hotdog;
 
 struct hd_mission {
   Mission mission;
+  std::vector<Peer> peers;
   explicit hd_mission(const MissionConfig& cfg) : mission(cfg) {}
 };
 
@@ -50,6 +51,13 @@ MissionConfig to_config(const hd_config& c) {
   m.barrel_length = c.barrel_length;
   m.water_speed = c.water_speed;
   m.fall_up_z = c.fall_up_z;
+  m.id = c.id;
+  m.front_radius = c.front_radius;
+  m.peer_ahead = c.peer_ahead;
+  m.peer_block = c.peer_block;
+  m.peer_radius = c.peer_radius;
+  m.peer_patience = c.peer_patience;
+  m.peer_timeout = c.peer_timeout;
   return m;
 }
 
@@ -76,6 +84,7 @@ int hd_sizeof(int which) {
     case 12: return sizeof(hd_scout_output);
     case 13: return sizeof(hd_sighting);
     case 14: return sizeof(hd_floor_summary);
+    case 15: return sizeof(hd_peer);
     default: return 0;
   }
 }
@@ -85,7 +94,7 @@ void hd_default_config(hd_config* c) {
   c->floors = m.floors;
   c->top_floor = m.top_floor;
   c->return_home = m.return_home ? 1 : 0;
-  c->reserved = 0;
+  c->id = m.id;
   c->walk_speed = m.walk_speed;
   c->stair_speed = m.stair_speed;
   c->turn_rate = m.turn_rate;
@@ -104,6 +113,12 @@ void hd_default_config(hd_config* c) {
   c->barrel_length = m.barrel_length;
   c->water_speed = m.water_speed;
   c->fall_up_z = m.fall_up_z;
+  c->front_radius = m.front_radius;
+  c->peer_ahead = m.peer_ahead;
+  c->peer_block = m.peer_block;
+  c->peer_radius = m.peer_radius;
+  c->peer_patience = m.peer_patience;
+  c->peer_timeout = m.peer_timeout;
 }
 
 hd_mission* hd_mission_create(const hd_config* cfg) { return new hd_mission(to_config(*cfg)); }
@@ -133,6 +148,14 @@ void hd_mission_set_targets(hd_mission* m, const int32_t* floors, int n) {
   m->mission.set_targets(std::vector<int>(floors, floors + std::max(n, 0)));
 }
 
+void hd_mission_set_peer_floors(hd_mission* m, const int32_t* floors, int n) {
+  m->mission.set_peer_floors(std::vector<int>(floors, floors + n));
+}
+
+void hd_mission_note_fire_out(hd_mission* m, int floor, double x, double y, double size) {
+  m->mission.note_fire_out(floor, {x, y}, size);
+}
+
 void hd_mission_set_home(hd_mission* m, double x, double y) { m->mission.set_home({x, y}); }
 
 void hd_mission_start(hd_mission* m, int floor, double x, double y, double time) {
@@ -140,6 +163,35 @@ void hd_mission_start(hd_mission* m, int floor, double x, double y, double time)
 }
 
 void hd_mission_set_paused(hd_mission* m, int paused) { m->mission.set_paused(paused != 0); }
+
+void hd_mission_set_peers(hd_mission* m, const hd_peer* peers, int n) {
+  m->peers.clear();
+  for (int i = 0; i < n; ++i) {
+    const hd_peer& p = peers[i];
+    Peer q;
+    q.id = p.id;
+    q.x = p.x;
+    q.y = p.y;
+    q.z = p.z;
+    q.claim_lo = p.claim_lo;
+    q.claim_hi = p.claim_hi;
+    q.claim_dir = p.claim_dir;
+    q.claim_stop = p.claim_stop;
+    m->peers.push_back(q);
+  }
+}
+
+void hd_assign_floors(const int32_t* floors, int n, int robots, double search_time, double stair_time,
+                      int32_t* owner) {
+  const std::vector<int> f(floors, floors + n);
+  std::vector<int> o;
+  if (search_time > 0.0 && stair_time > 0.0) {
+    o = assign_floors(f, robots, search_time, stair_time);
+  } else {
+    o = assign_floors(f, robots);
+  }
+  for (int i = 0; i < n; ++i) owner[i] = o[i];
+}
 
 void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out) {
   std::vector<Detection> det;
@@ -157,6 +209,8 @@ void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out) {
   input.det = det.data();
   input.n_det = static_cast<int>(det.size());
   input.det_fresh = in->det_fresh != 0;
+  input.peers = m->peers.data();
+  input.n_peers = static_cast<int>(m->peers.size());
   const Output o = m->mission.step(input);
   out->vx = o.cmd.vx;
   out->vy = o.cmd.vy;
@@ -171,6 +225,12 @@ void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out) {
   out->target = o.target;
   out->viewpoints_done = o.viewpoints_done;
   out->viewpoints_total = o.viewpoints_total;
+  out->claim_lo = o.claim_lo;
+  out->claim_hi = o.claim_hi;
+  out->claim_dir = o.claim_dir;
+  out->claim_stop = o.claim_stop;
+  out->waiting = o.waiting ? 1 : 0;
+  out->reserved = 0;
 }
 
 int hd_mission_objects(hd_mission* m, hd_object* out, int max) {

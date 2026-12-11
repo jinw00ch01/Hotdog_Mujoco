@@ -162,7 +162,8 @@ class Go2:
         data.qpos[self.leg_qadr] = HOME_LEG_QPOS
         data.qvel[self.base_vadr:self.base_vadr + 6] = 0
         data.qvel[self.leg_vadr] = 0
-        data.ctrl[:] = 0
+        data.ctrl[self.leg_act] = 0             # 제 구동기만: 같은 장면의 다른 로봇과 드론은 건드리지 않는다
+        data.ctrl[self.cannon_act] = 0
         mujoco.mj_forward(self.model, data)
 
     def base_pos(self, data: mujoco.MjData) -> np.ndarray:

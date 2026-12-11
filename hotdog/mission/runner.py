@@ -17,7 +17,7 @@ from ..control.route import stair_points
 from ..control.walk import WalkController
 from ..nav.gridmap import FloorGrid, build_grids
 from ..perception.truth import TruthDetector
-from ..scene import Scene, spawn_points
+from ..scene import Scene, home_spawn
 from ..world.firefield import FireField
 from ..world.hazards import HazardAnimator
 from . import core
@@ -54,6 +54,9 @@ class MissionRunner:
         targets: 수색할 층들. None 이면 시나리오의 화재 층(드론이 알려 줄 층), 시나리오에 화재 층이 따로 없으면
         top_floor 까지의 모든 층. 나머지 층은 계단만 지나간다.
 
+        로봇이 여러 대인 장면에서는 scene.view(i) 를 넘기면 그 로봇의 임무가 된다 (보통은 team.py 의 Team 이 만든다).
+        그 로봇의 번호(scene.index)가 임무의 번호가 되고, 출입구 앞 제자리(home_spawn)로 돌아온다.
+
         fires, water: 불의 상태와 물대포를 밖에서 만들어 넘길 수 있다 (뷰어가 임무 밖에서도 물을 쏘므로 같이 쓴다).
         brain: 임무 상태기계를 만드는 함수 (Config 를 받는다). 없으면 같은 프로세스 안의 C++ 라이브러리(MissionCore)다.
         ROS 2 로 돌릴 때는 hotdog/ros/bridge.py 의 RosBrain 이 들어가, 같은 일을 토픽 너머의 임무 노드에 맡긴다.
@@ -70,13 +73,16 @@ class MissionRunner:
             self.detector = TruthDetector(scene, self.fires)
         else:
             raise ValueError(f"모르는 감지기: {detector}")
-        self.water = water or WaterJet(scene, self.fires, WATER_SPEED)
+        self.water = water or WaterJet(scene, self.fires, WATER_SPEED, seed=1 + scene.index)
         self.base = m.body(scene.robot.base_body).id
+        self.team = None                 # Team 이 넣어 준다: 다른 로봇의 자리를 받고, 끈 불을 알린다
+        self.tag = ""                    # 로그 줄 앞에 붙는 로봇 이름 (팀일 때만)
 
         config = core.default_config()
         config.floors = cfg.floors
         config.top_floor = min(top_floor or cfg.floors, cfg.floors)
         config.return_home = int(return_home)
+        config.id = scene.index
         config.water_speed = WATER_SPEED
         if walk_speed:
             config.walk_speed = walk_speed
@@ -93,7 +99,7 @@ class MissionRunner:
         self.started = False
         self.targets: list[int] = []
         self.set_targets(scene.scenario.fire_floors if targets is None else targets)
-        home = spawn_points(cfg)["entrance"]
+        home = home_spawn(cfg, scene.index)
         self.core.set_home(home.x, home.y)
 
         self.out = core.Output()
@@ -101,6 +107,8 @@ class MissionRunner:
         self.track = Track()
         self.next_tick = self.next_detect = self.next_track = 0.0
         self.pan = self.tilt = 0.0
+        self.waited = 0.0                                    # 다른 로봇을 기다린 시간 (s)
+        self.end_time: float | None = None                   # 임무를 마친 때
         self.douse_log: list[tuple[float, int, int]] = []    # 끈 불마다 (걸린 시간, 그동안 쏜 구슬, 맞은 구슬)
         self._douse0 = None                                  # 소화를 시작한 때의 (시각, 쏜 구슬, 맞은 구슬)
 
@@ -156,12 +164,16 @@ class MissionRunner:
             if e.type == core.EV_EXT_START:
                 st = self.water.stats
                 self._douse0 = (e.time, st.fired, st.hit_fire)
+            if e.type == core.EV_FIRE_OUT and self.team is not None:
+                self.team.fire_out(self, e)
             if self.verbose:
                 where = f"({e.x:5.1f}, {e.y:5.1f})"
                 extra = f" #{e.id}" if e.type in (core.EV_FIRE, core.EV_SMOKE, core.EV_PERSON, core.EV_EXT_START,
                                                    core.EV_FIRE_OUT, core.EV_GIVE_UP, core.EV_REIGNITE,
-                                                   core.EV_MERGED) else ""
-                print(f"[{e.time:7.1f} s] {e.floor:2d}층  {e.text}{extra}  {where}", flush=True)
+                                                   core.EV_MERGED, core.EV_OUT_BY_PEER) else ""
+                if e.type == core.EV_YIELD and self.team is not None:
+                    extra = f" ({self.team.runners[e.id].tag.strip()})"
+                print(f"[{e.time:7.1f} s] {self.tag}{e.floor:2d}층  {e.text}{extra}  {where}", flush=True)
 
     def tick(self):
         """제어 틱 하나: 인식 → 임무 상태기계 → 보행 · 물대포 명령."""
@@ -174,6 +186,9 @@ class MissionRunner:
                 self.next_detect = d.time + DETECT_DT
             self.animator.update(d.time)        # 줄어든 불꽃이 카메라 그림에 반영되게 한다
             dets = self.detector.detect(d)
+        if self.team is not None:
+            self.core.set_peers(self.team.peers_of(self))
+            self.waited += TICK if self.out.waiting else 0.0
         self.out = self.core.step(d.time, x, y, z, yaw, float(d.xmat[self.base][8]), dets)
         o = self.out
         self.ctl.command[:] = (o.vx, o.vy, o.wz)
@@ -215,6 +230,8 @@ class MissionRunner:
             if d.time > self.next_tick:
                 self.next_tick = d.time + TICK
             self.tick()
+            if self.finished:
+                self.end_time = float(d.time)
         elif self.finished:
             self.ctl.command[:] = 0.0
         self.ctl.step(d, self.pan, self.tilt)
@@ -231,76 +248,13 @@ class MissionRunner:
         self.water.clear()
 
     # --- 결과 ---------------------------------------------------------------
-    @staticmethod
-    def _match(truth, objs, radius: float) -> tuple[int, int, list[float]]:
-        """정답마다 같은 층에서 radius 안의 가장 가까운 물체 하나를 짝짓는다.
-
-        (짝이 생긴 정답 수, 짝 없이 남은 물체 수, 짝끼리의 거리들)을 돌려준다. 남은 물체는 같은 것을 두 번 센 것이거나
-        헛것이다.
-        """
-        pairs = sorted((math.hypot(t.x - o.x, t.y - o.y), i, j) for i, t in enumerate(truth)
-                       for j, o in enumerate(objs) if t.floor == o.floor)
-        used_t, used_o, errors = set(), set(), []
-        for dist, i, j in pairs:
-            if dist > radius:
-                break
-            if i in used_t or j in used_o:
-                continue
-            used_t.add(i)
-            used_o.add(j)
-            errors.append(dist)
-        return len(used_t), len(objs) - len(used_o), errors
-
-    def summary(self) -> dict:
-        """임무가 안다고 믿는 것과 시뮬레이션의 참값을 견준 결과."""
-        sc = self.scene.scenario
-        # 정답과 견줄 범위: 수색한 층의 것, 그리고 지나간 계단(1층 ~ 마지막으로 간 층의 계단 앞에서 올려다본 계단참)의 것
-        last = self.targets[-1]
-        stair_fires = {f.name for f in sc.fires if f.stairs}
-        seen = lambda floor, stairs: (floor <= last) if stairs else (floor in self.targets)
-        objs = self.core.objects()
-        fires = [o for o in objs if o.kind == core.FIRE]
-        people = [o for o in objs if o.kind == core.PERSON]
-        smokes = [o for o in objs if o.kind == core.SMOKE]
-        true_fires = [f for f in sc.fires if seen(f.floor, f.stairs)]
-        true_people = [p for p in sc.people if seen(p.floor, False)]
-        # 계단참의 연기는 그 불과 함께 사라지는 것이라 따로 세지 않는다 (불을 먼저 보고 바로 끄면 볼 틈이 없다)
-        true_smokes = [s for s in sc.smokes if s.fire not in stair_fires and seen(s.floor, False)]
-        fires_found, _, fire_err = self._match(true_fires, fires, 1.5)
-        people_found, _, person_err = self._match(true_people, people, 1.5)
-        smokes_found, _, _ = self._match(true_smokes, smokes, 3.0)
-        # 헛것이나 두 번 센 것은 건물 전체의 참값과 견준다: 지나가는 층에서 본 진짜 사람은 헛것이 아니다
-        _, fires_extra, _ = self._match(sc.fires, fires, 1.5)
-        people_real, people_extra, _ = self._match(sc.people, people, 1.5)
-        _, smokes_extra, _ = self._match(sc.smokes, smokes, 3.0)
-        out_true = [f for f in true_fires if not self.fires.burning(f.name)]
-        believed_out = [o for o in fires if o.status == core.EXTINGUISHED]
-        # 꺼졌다고 믿는데 실제로는 타고 있는 불
-        wrong = 0
-        for o in believed_out:
-            near = min(true_fires, key=lambda f: (f.floor != o.floor, math.hypot(f.x - o.x, f.y - o.y)), default=None)
-            if near is not None and self.fires.burning(near.name):
-                wrong += 1
+    def stats(self) -> dict:
+        """이 로봇 한 대의 통계 (참값과 견주지 않는 것들)."""
         count = lambda t: sum(1 for e in self.events if e.type == t)
         water = self.water.stats
-        d = self.scene.data
-        warnings = {mujoco.mjtWarning(i).name.removeprefix("mjWARN_"): int(w.number)
-                    for i, w in enumerate(d.warning) if w.number}
         return {
-            # 물리가 튀면 MuJoCo 는 경고만 세고 상태를 조용히 처음으로 되돌린다 (autoreset). 그래서 여기서 확인한다
-            "physics_warnings": warnings,
-            "physics_diverged": bool(any(k.startswith("BAD") for k in warnings)
-                                     or not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all())),
-            "state": core.STATES[self.state], "time": float(self.scene.data.time), "floor": self.floor,
-            "fires_total": len(true_fires), "fires_found": fires_found, "fires_extra": fires_extra,
-            "fires_out": len(out_true),
-            "fires_believed_out": len(believed_out), "fires_wrongly_believed_out": wrong,
-            "fires_gave_up": sum(1 for o in fires if o.status == core.GAVE_UP),
-            "people_total": len(true_people), "people_found": people_found, "people_extra": people_extra,
-            "people_passing": people_real - people_found,       # 수색하지 않은 층을 지나가다 본 사람
-            "smokes_total": len(true_smokes), "smokes_found": smokes_found, "smokes_extra": smokes_extra,
-            "fire_position_error": float(np.mean(fire_err)) if fire_err else 0.0,
-            "person_position_error": float(np.mean(person_err)) if person_err else 0.0,
+            "state": core.STATES[self.state], "floor": self.floor, "targets": list(self.targets),
+            "end_time": self.end_time, "waited": float(self.waited), "yields": count(core.EV_YIELD),
             "detector": type(self.detector).__name__, "detector_frames": int(getattr(self.detector, "frames", 0)),
             "viewpoints_skipped": count(core.EV_SKIP), "stuck": count(core.EV_STUCK),
             "stairs_stalls": count(core.EV_STAIRS_STALL),
@@ -310,9 +264,93 @@ class MissionRunner:
             "spray_time": float(water.spray_time), "spray_on_target": float(water.on_target_time),
             "drops_fired": int(water.fired), "drops_on_fire": int(water.hit_fire),
             "drops_on_world": int(water.hit_world),
-            # 소화를 시작해서 불이 꺼질 때까지: 걸린 시간과, 그동안 쏜 구슬 가운데 불에 맞은 비율
-            "douse_time_median": float(np.median([t for t, _, _ in self.douse_log])) if self.douse_log else 0.0,
-            "douse_time_max": max((t for t, _, _ in self.douse_log), default=0.0),
-            "douse_hit_ratio": (sum(h for _, _, h in self.douse_log) / max(sum(f for _, f, _ in self.douse_log), 1)),
-            "douse_hit_ratio_min": min((h / max(f, 1) for _, f, h in self.douse_log), default=0.0),
         }
+
+    def summary(self) -> dict:
+        """임무가 안다고 믿는 것과 시뮬레이션의 참값을 견준 결과."""
+        out = evaluate(self.scene, self.fires, self.targets, self.targets[-1], self.core.objects())
+        out.update(self.stats())
+        out.update(douse_stats(self.douse_log))
+        return out
+
+
+def match(truth, objs, radius: float) -> tuple[int, int, list[float]]:
+    """정답마다 같은 층에서 radius 안의 가장 가까운 물체 하나를 짝짓는다.
+
+    (짝이 생긴 정답 수, 짝 없이 남은 물체 수, 짝끼리의 거리들)을 돌려준다. 남은 물체는 같은 것을 두 번 센 것이거나
+    헛것이다.
+    """
+    pairs = sorted((math.hypot(t.x - o.x, t.y - o.y), i, j) for i, t in enumerate(truth)
+                   for j, o in enumerate(objs) if t.floor == o.floor)
+    used_t, used_o, errors = set(), set(), []
+    for dist, i, j in pairs:
+        if dist > radius:
+            break
+        if i in used_t or j in used_o:
+            continue
+        used_t.add(i)
+        used_o.add(j)
+        errors.append(dist)
+    return len(used_t), len(objs) - len(used_o), errors
+
+
+def evaluate(scene: Scene, field_: FireField, targets, last: int, objs) -> dict:
+    """임무가 적어 둔 물체들(objs)을 시뮬레이션의 참값과 견준다.
+
+    targets: 수색한 층들. last: 계단 앞에서 위쪽 계단참을 올려다본 가장 높은 층. 로봇이 여러 대면 모두의 것을 합쳐 넘긴다.
+    """
+    sc = scene.scenario
+    # 정답과 견줄 범위: 수색한 층의 것, 그리고 지나간 계단(1층 ~ 마지막으로 간 층의 계단 앞에서 올려다본 계단참)의 것
+    stair_fires = {f.name for f in sc.fires if f.stairs}
+    seen = lambda floor, stairs: (floor <= last) if stairs else (floor in targets)
+    fires = [o for o in objs if o.kind == core.FIRE]
+    people = [o for o in objs if o.kind == core.PERSON]
+    smokes = [o for o in objs if o.kind == core.SMOKE]
+    true_fires = [f for f in sc.fires if seen(f.floor, f.stairs)]
+    true_people = [p for p in sc.people if seen(p.floor, False)]
+    # 계단참의 연기는 그 불과 함께 사라지는 것이라 따로 세지 않는다 (불을 먼저 보고 바로 끄면 볼 틈이 없다)
+    true_smokes = [s for s in sc.smokes if s.fire not in stair_fires and seen(s.floor, False)]
+    fires_found, _, fire_err = match(true_fires, fires, 1.5)
+    people_found, _, person_err = match(true_people, people, 1.5)
+    smokes_found, _, _ = match(true_smokes, smokes, 3.0)
+    # 헛것이나 두 번 센 것은 건물 전체의 참값과 견준다: 지나가는 층에서 본 진짜 사람은 헛것이 아니다
+    _, fires_extra, _ = match(sc.fires, fires, 1.5)
+    people_real, people_extra, _ = match(sc.people, people, 1.5)
+    _, smokes_extra, _ = match(sc.smokes, smokes, 3.0)
+    out_true = [f for f in true_fires if not field_.burning(f.name)]
+    believed_out = [o for o in fires if o.status == core.EXTINGUISHED]
+    # 꺼졌다고 믿는데 실제로는 타고 있는 불
+    wrong = 0
+    for o in believed_out:
+        near = min(true_fires, key=lambda f: (f.floor != o.floor, math.hypot(f.x - o.x, f.y - o.y)), default=None)
+        if near is not None and field_.burning(near.name):
+            wrong += 1
+    d = scene.data
+    warnings = {mujoco.mjtWarning(i).name.removeprefix("mjWARN_"): int(w.number)
+                for i, w in enumerate(d.warning) if w.number}
+    return {
+        # 물리가 튀면 MuJoCo 는 경고만 세고 상태를 조용히 처음으로 되돌린다 (autoreset). 그래서 여기서 확인한다
+        "physics_warnings": warnings,
+        "physics_diverged": bool(any(k.startswith("BAD") for k in warnings)
+                                 or not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all())),
+        "time": float(d.time),
+        "fires_total": len(true_fires), "fires_found": fires_found, "fires_extra": fires_extra,
+        "fires_out": len(out_true),
+        "fires_believed_out": len(believed_out), "fires_wrongly_believed_out": wrong,
+        "fires_gave_up": sum(1 for o in fires if o.status == core.GAVE_UP),
+        "people_total": len(true_people), "people_found": people_found, "people_extra": people_extra,
+        "people_passing": people_real - people_found,       # 수색하지 않은 층을 지나가다 본 사람
+        "smokes_total": len(true_smokes), "smokes_found": smokes_found, "smokes_extra": smokes_extra,
+        "fire_position_error": float(np.mean(fire_err)) if fire_err else 0.0,
+        "person_position_error": float(np.mean(person_err)) if person_err else 0.0,
+    }
+
+
+def douse_stats(log) -> dict:
+    """소화를 시작해서 불이 꺼질 때까지: 걸린 시간과, 그동안 쏜 구슬 가운데 불에 맞은 비율."""
+    return {
+        "douse_time_median": float(np.median([t for t, _, _ in log])) if log else 0.0,
+        "douse_time_max": max((t for t, _, _ in log), default=0.0),
+        "douse_hit_ratio": (sum(h for _, _, h in log) / max(sum(f for _, f, _ in log), 1)),
+        "douse_hit_ratio_min": min((h / max(f, 1) for _, f, h in log), default=0.0),
+    }

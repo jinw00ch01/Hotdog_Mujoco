@@ -36,6 +36,8 @@ class HOTDOG_API PathFollower {
   int index() const { return index_; }               // 점 따라가기: 다음에 밟을 점의 번호
   double remaining(Vec2 pos) const;                   // 끝까지 남은 길 (m)
   double cross_track() const { return cross_; }      // 마지막 update 때 길에서 벗어난 거리 (m)
+  // pos 에서 길을 따라 horizon 만큼 가는 동안 점 q 에 가장 가까워지는 거리 (m). 길이 없으면 아주 큰 값.
+  double clearance_ahead(Vec2 pos, Vec2 q, double horizon) const;
 
  private:
   Command update_waypoints(Vec2 pos, double yaw);
