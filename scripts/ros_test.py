@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """ROS 2 로 임무를 처음부터 끝까지 돌려 보는 시험 (파이썬 표준 라이브러리만 쓴다. 어느 파이썬으로 돌려도 된다).
 
-    python3 scripts/ros_test.py                  # 1층만, 카메라 감지, 가장 빠른 속도
+    python3 scripts/ros_test.py                  # 1층만, 카메라 감지, 가장 빠른 속도 (모든 층에 불이 있는 시나리오)
     python3 scripts/ros_test.py --floors 10      # 10개 층 전체
+    python3 scripts/ros_test.py --seed 1         # 2~3개 층에 불이 난 시나리오: 불이 난 층만 수색하고 돌아온다
     python3 scripts/ros_test.py --detector truth --no-camera
     python3 scripts/ros_test.py --manual-start   # 임무를 HUD 의 "임무 시작" 명령으로 시작한다
 
@@ -44,7 +45,9 @@ def post(url: str, body: dict, kind: str = "application/json") -> int:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--floors", type=int, default=1, help="이 층까지 수색")
+    ap.add_argument("--floors", type=int, default=0, help="이 층까지 수색 (기본: 1층만. --seed 를 주면 꼭대기까지)")
+    ap.add_argument("--seed", type=int, help="2~3개 층에 무작위로 불이 난 시나리오의 씨앗. 주지 않으면 모든 층에 불이 "
+                                             "두세 곳씩 있는 시나리오 (1층만 돌려도 끌 불이 있다)")
     ap.add_argument("--detector", default="camera", choices=["camera", "truth"])
     ap.add_argument("--no-camera", action="store_true", help="카메라 그림을 내보내지 않는다")
     ap.add_argument("--rate", type=float, default=0.0, help="배속 (0 이면 가장 빠르게)")
@@ -56,6 +59,8 @@ def main():
     ap.add_argument("--json", type=Path, help="시뮬레이터가 적은 결과 요약을 이 파일에 남긴다")
     ap.add_argument("--log", type=Path, help="세 노드의 출력을 이 파일에 남긴다")
     args = ap.parse_args()
+    if not args.floors:
+        args.floors = 1 if args.seed is None else 10
 
     tmp = Path(tempfile.mkdtemp(prefix="hotdog_ros_test_"))
     result = args.json or tmp / "result.json"
@@ -65,6 +70,7 @@ def main():
     cmd = [str(REPO / "scripts" / "ros_up.sh"), f"top_floor:={args.floors}", f"detector:={args.detector}",
            f"rate:={args.rate}", f"camera:={'false' if args.no_camera else 'true'}", f"hud_port:={args.port}",
            "exit_when_done:=true", f"result:={result}"]
+    cmd += ["scenario:=all"] if args.seed is None else ["scenario:=random", f"seed:={args.seed}"]
     if args.manual_start:
         cmd.append("autostart:=false")
     base = f"http://127.0.0.1:{args.port}"

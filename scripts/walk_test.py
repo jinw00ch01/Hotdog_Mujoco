@@ -4,6 +4,7 @@
     python scripts/walk_test.py                      # 1층 계단 앞에서 2층까지 올라가기
     python scripts/walk_test.py --floors 3           # 1층에서 4층까지
     python scripts/walk_test.py --start 3 --down     # 3층에서 2층으로 내려가기
+    python scripts/walk_test.py --floors 10          # 1층에서 옥상까지 (--start 11 --down --floors 10 은 옥상에서 1층까지)
     python scripts/walk_test.py --lobby              # 로비 평지에서 앞/옆/회전 명령 따라가기
     python scripts/walk_test.py --video out.mp4      # 추적 카메라 영상 저장 (ffmpeg 필요)
 
@@ -25,6 +26,7 @@ from hotdog.control.route import RouteFollower, stair_route
 from hotdog.control.walk import DEFAULT_POLICY, WalkController, WalkPolicy
 from hotdog.render import ChaseVideo
 from hotdog.scene import make_scene
+from hotdog.world.building import BuildingConfig
 
 
 def yaw_of(q):
@@ -42,11 +44,14 @@ def main():
     ap.add_argument("--speed", type=float, default=0.7)
     ap.add_argument("--timeout", type=float, default=40.0, help="한 층에 주는 시간 (초)")
     ap.add_argument("--no-hazards", action="store_true")
+    ap.add_argument("--seed", type=int, default=1, help="화재 시나리오의 씨앗 (계단참의 불과 연기 자리가 달라진다)")
     ap.add_argument("--video", type=Path)
     args = ap.parse_args()
 
-    spawn = "lobby" if args.lobby else ("stairs" if args.start == 1 else f"{args.start}f")
-    scene = make_scene(hazards=not args.no_hazards, classic=args.video is None, lamp_shadows=False, spawn=spawn)
+    top = BuildingConfig().floors
+    spawn = "lobby" if args.lobby else ("stairs" if args.start == 1 else "roof" if args.start > top else f"{args.start}f")
+    scene = make_scene(hazards=not args.no_hazards, classic=args.video is None, lamp_shadows=False, spawn=spawn,
+                       seed=args.seed)
     m, d, robot, cfg = scene.model, scene.data, scene.robot, scene.cfg
     ctl = WalkController(robot, WalkPolicy(args.policy))
     video = ChaseVideo(scene, args.video) if args.video else None
@@ -93,7 +98,7 @@ def main():
         floor = args.start
         for k in range(args.floors):
             to = floor + step
-            if not 1 <= to <= cfg.floors:
+            if not 1 <= to <= cfg.roof_level:           # 꼭대기 층 위는 옥상이다
                 break
             route = RouteFollower(stair_route(cfg, floor, to), speed=args.speed)
             t_floor = d.time
@@ -106,7 +111,8 @@ def main():
             ok = run(args.timeout, cmd) and route.done
             z = robot.base_pos(d)[2] - cfg.floor_z(to)
             reached = route.done and abs(z - 0.3) < 0.25
-            print(f"{floor}층 → {to}층: {'도착' if reached else '실패'}  ({d.time - t_floor:.1f} 초, "
+            label = lambda f: "옥상" if f > cfg.floors else f"{f}층"
+            print(f"{label(floor)} → {label(to)}: {'도착' if reached else '실패'}  ({d.time - t_floor:.1f} 초, "
                   f"경로 점 {route.index}/{len(route.points)}, 바닥에서 몸통 높이 {z:.2f} m)", flush=True)
             ok = ok and reached
             if not ok:

@@ -107,6 +107,12 @@ class RosBrain:
     def set_stairs(self, a_foot, a_top, b_top, b_foot):
         self.building.stairs = [float(v) for p in (a_foot, a_top, b_top, b_foot) for v in p]
 
+    def set_stair_zone(self, x0: float, y0: float, x1: float, y1: float):
+        self.building.stair_zone = [float(x0), float(y0), float(x1), float(y1)]
+
+    def set_targets(self, floors):
+        self.building.target_floors = [int(f) for f in floors]
+
     def set_home(self, x: float, y: float):
         self.building.home_x, self.building.home_y = float(x), float(y)
 

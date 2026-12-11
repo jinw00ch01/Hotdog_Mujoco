@@ -52,6 +52,7 @@ _FINISH = {
 _EMISSIVE = {
     "lamp_on": ("1 0.96 0.86 1", 2.0),
     "street_lamp_on": ("1 0.82 0.5 1", 3.0),
+    "street_lamp_off": ("0.86 0.86 0.82 1", 0.0),      # 낮의 가로등 갓
     "exit_sign": ("0.1 0.9 0.35 1", 0.6),
     "led_green": ("0.2 1 0.3 1", 1.5),
     "siren": ("0.2 0.4 1 1", 2.0),
@@ -93,11 +94,13 @@ def material_assets() -> str:
         out.append(f'<material name="{name}" rgba="{rgba}" emission="{emission}" roughness="0.6" metallic="0"/>')
     out += [
         '<material name="ground" texture="asphalt" texuniform="true" texrepeat="0.5 0.5" roughness="0.92" metallic="0"/>',
-        '<material name="glass" rgba="0.62 0.8 0.9 0.14" roughness="0.03" metallic="0"/>',
+        # 낮에는 유리 자체가 햇빛을 받아 뿌옇게 보이므로 색을 어둡게 한다 (밖에서 보면 살짝 어두운 색유리)
+        '<material name="glass" rgba="0.1 0.15 0.19 0.14" roughness="0.03" metallic="0" specular="0"/>',
         '<material name="frame" rgba="0.13 0.14 0.16 1" roughness="0.4" metallic="0.8"/>',
         '<material name="rail" rgba="0.2 0.2 0.22 1" roughness="0.35" metallic="0.85"/>',
         '<material name="marking" rgba="0.88 0.88 0.82 1" roughness="0.75" metallic="0"/>',
         '<material name="roof_deck" rgba="0.3 0.3 0.32 1" roughness="0.9" metallic="0"/>',
+        '<material name="roof_pad" rgba="0.16 0.42 0.3 1" roughness="0.85" metallic="0"/>',
     ]
     return "\n    ".join(out)
 
@@ -114,7 +117,9 @@ RENDER_CUSTOM = """
     <numeric name="filament.vignette.midpoint" data="0.75"/>
 """
 
-# 광원 세기 (Filament 의 광도 단위). 해 질 녘이라 하늘빛은 약하고 실내등과 불빛이 두드러진다.
-SKY_INTENSITY = 500
-SUN_INTENSITY = 1500
-EXPOSURE = 4.2
+# 광원 세기 (Filament 의 광도 단위). 한낮이라 해와 하늘빛이 세다. 실내등과 불빛은 그대로 두고 노출을 낮춰
+# 밖은 환하고 안은 창가만 밝게 보이게 한다.
+SKY_INTENSITY = 5000
+SUN_INTENSITY = 30000
+EXPOSURE = 2.2
+SUN_DIR = (0.32, 0.55, -0.77)     # 해가 비추는 방향 (남서쪽 하늘에서 북동쪽 아래로)

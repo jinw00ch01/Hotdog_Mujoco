@@ -1,7 +1,8 @@
-"""3층 건물 MJCF 생성기.
+"""건물 MJCF 생성기 (10개 층 + 옥상).
 
 좌표계 (m): 건물 내부는 x 0~size_x, y 0~size_y, n층 바닥 윗면은 z = (n-1) * floor_height.
-계단실은 북동쪽 모서리에 있는 ㄷ자(U자) 계단이다.
+옥상(PH층)은 floors + 1 번째 층으로 센다 (roof_level). 계단실은 북동쪽 모서리에 있는 ㄷ자(U자) 계단이고
+옥상까지 이어진다. 옥상에는 계단실을 덮는 옥탑이 있고, 계단을 다 올라오면 서쪽 문으로 옥상 바닥에 나온다.
 
     y
     ^   +--------+--------+--------+---------+------------------+
@@ -21,7 +22,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .materials import EXPOSURE, RENDER_CUSTOM, SKY_INTENSITY, SUN_INTENSITY, material_assets
+from .materials import EXPOSURE, RENDER_CUSTOM, SKY_INTENSITY, SUN_DIR, SUN_INTENSITY, material_assets
 from .textures import TEXTURE_DIR
 
 
@@ -50,6 +51,10 @@ class BuildingConfig:
     room_depth: float = 5.5        # 남/북 방의 y 방향 깊이
     room_width: float = 5.6        # 방 하나의 x 방향 폭
     entrance: tuple[float, float] = (19.6, 21.2)   # 1층 남쪽 벽 출입구 x 범위
+
+    # 옥상
+    parapet: float = 1.1           # 옥상 둘레 난간 벽 높이
+    penthouse: float = 2.5         # 옥탑(계단실 지붕)의 안쪽 높이
 
     @property
     def riser(self) -> float:
@@ -83,8 +88,13 @@ class BuildingConfig:
         return (self.size_y - self.flight_width, self.size_y)
 
     def floor_z(self, floor: int) -> float:
-        """floor 층(1부터) 바닥 윗면 높이."""
+        """floor 층(1부터) 바닥 윗면 높이. 옥상은 roof_level 층이다."""
         return (floor - 1) * self.floor_height
+
+    @property
+    def roof_level(self) -> int:
+        """옥상(PH층)을 층 번호로 센 것."""
+        return self.floors + 1
 
     @property
     def rooms_x1(self) -> float:
@@ -180,22 +190,21 @@ def building_geoms(cfg: BuildingConfig) -> str:
 
     # --- 바닥 ---------------------------------------------------------------
     # 1층은 지면(plane)을 그대로 밟는다. 눈에 보이는 바닥재와 천장은 interior.py 가 얹는다.
-    for f in range(2, cfg.floors + 1):
+    # 옥상 바닥도 같은 모양이다 (계단실 자리만 뚫려 있다).
+    for f in range(2, cfg.roof_level + 1):
         z = cfg.floor_z(f)
         x.box(f"floor{f}_west", 0, xa, 0, BY, z - cfg.slab, z, "concrete")
         x.box(f"floor{f}_east", xa, BX, 0, sy0, z - cfg.slab, z, "concrete")
-    # 지붕: 위에서 들여다볼 수 있게 유리
-    x.box("roof", -tw, BX + tw, -tw, BY + tw, top - 0.05, top + 0.1, "glass")
-    for k in range(1, 6):                                  # 유리 지붕 틀
-        xf = BX * k / 6
-        x.box(f"roof_frame_x{k}", xf - 0.04, xf + 0.04, 0, BY, top + 0.1, top + 0.16, "frame", cls="visual")
-    for k in range(1, 3):
-        yf = BY * k / 3
-        x.box(f"roof_frame_y{k}", 0, BX, yf - 0.04, yf + 0.04, top + 0.1, top + 0.16, "frame", cls="visual")
-    x.box("parapet_w", -tw, 0, -tw, BY + tw, top + 0.1, top + 0.45, "facade_panel", cls="visual", face="x")
-    x.box("parapet_e", BX, BX + tw, -tw, BY + tw, top + 0.1, top + 0.45, "facade_panel", cls="visual", face="x")
-    x.box("parapet_n", 0, BX, BY, BY + tw, top + 0.1, top + 0.45, "facade_panel", cls="visual", face="y")
-    x.box("parapet_s", 0, BX, -tw, 0, top + 0.1, top + 0.45, "frame", cls="visual", face="y")
+    # 옥상 둘레 난간 벽. 남쪽은 아래 유리벽을 이은 유리 난간이다. 북동쪽 모서리는 옥탑 벽이 대신한다
+    pz = top + cfg.parapet
+    x.box("parapet_w", -tw, 0, -tw, BY + tw, top, pz, "facade_panel", face="x")
+    x.box("parapet_e", BX, BX + tw, -tw, sy0 - tp, top, pz, "facade_panel", face="x")
+    x.box("parapet_n", 0, xa - tp, BY, BY + tw, top, pz, "facade_panel", face="y")
+    x.box("parapet_s", 0, BX, -tw, 0, top, pz, "glass", face="y")
+    x.box("parapet_s_rail", -tw, BX + tw, -tw - 0.02, 0.02, pz, pz + 0.06, "frame", cls="visual")
+    for name, x0, x1, y0, y1 in (("w", -tw - 0.02, 0.02, -tw, BY + tw), ("e", BX - 0.02, BX + tw + 0.02, -tw, sy0 - tp),
+                                 ("n", 0, xa - tp, BY - 0.02, BY + tw + 0.02)):
+        x.box(f"parapet_{name}_cap", x0, x1, y0, y1, pz, pz + 0.05, "frame", cls="visual")
 
     # --- 외벽 ---------------------------------------------------------------
     x.box("wall_west", -tw, 0, -tw, BY + tw, 0, top, "facade_panel", face="x")
@@ -203,9 +212,9 @@ def building_geoms(cfg: BuildingConfig) -> str:
     x.box("wall_north", 0, BX, BY, BY + tw, 0, top, "facade_panel", face="y")
     # 외벽 안쪽 면은 실내 마감(석고)으로 덮는다
     li = 0.004
-    x.box("lining_west", 0, li, 0, BY, 0, top - 0.05, "plaster", cls="visual", face="x")
-    x.box("lining_east", BX - li, BX, 0, BY, 0, top - 0.05, "plaster", cls="visual", face="x")
-    x.box("lining_north", 0, BX, BY - li, BY, 0, top - 0.05, "plaster", cls="visual", face="y")
+    x.box("lining_west", 0, li, 0, BY, 0, top - cfg.slab, "plaster", cls="visual", face="x")
+    x.box("lining_east", BX - li, BX, 0, sy0 - tp, 0, top - cfg.slab, "plaster", cls="visual", face="x")
+    x.box("lining_north", 0, xa, BY - li, BY, 0, top - cfg.slab, "plaster", cls="visual", face="y")
     # 남쪽 벽은 안이 보이도록 유리(커튼월). 1층에만 출입구.
     x.wall_along_x("wall_south_1f", -tw, 0, 0, BX, 0, H, "glass",
                    gaps=[cfg.entrance], door_h=cfg.door_height, trim=False)
@@ -215,7 +224,7 @@ def building_geoms(cfg: BuildingConfig) -> str:
     for k in range(n_mull + 1):                            # 세로 창틀
         xm = BX * k / n_mull
         zb = cfg.door_height if e0 - 0.05 < xm < e1 + 0.05 else 0
-        x.box(f"mullion{k}", xm - 0.04, xm + 0.04, -tw - 0.03, 0.01, zb, top, "frame", cls="visual")
+        x.box(f"mullion{k}", xm - 0.04, xm + 0.04, -tw - 0.03, 0.01, zb, pz, "frame", cls="visual")
     for f in range(1, cfg.floors + 1):                     # 층 사이 띠 (슬래브 옆면을 가린다)
         z = cfg.floor_z(f) + H
         x.box(f"spandrel{f}", 0, BX, -tw - 0.035, 0.012, z - cfg.slab - 0.05, min(z + 0.05, top + 0.1),
@@ -231,17 +240,25 @@ def building_geoms(cfg: BuildingConfig) -> str:
           "frame", cls="visual")
 
     # --- 계단실 -------------------------------------------------------------
-    # 계단실과 로비 사이 벽 (건물 전체 높이)
-    x.box("stairwell_wall", xa, BX, sy0 - tp, sy0, 0, top, "plaster", face="y")
-    # A/B 구간 사이 가운데 벽: 꼭대기 층에서는 난간 높이까지
-    x.box("stair_divider", xa, x_land, a1, b0, 0, cfg.floor_z(cfg.floors) + 1.0, "plaster", face="y")
-    # 꼭대기 층은 더 올라갈 계단이 없으므로 A 구간 입구를 난간으로 막는다
-    zt = cfg.floor_z(cfg.floors)
-    x.box("top_railing", xa, xa + 0.08, a0, a1, zt, zt + 1.0, "rail", face="x")
+    # 옥탑: 계단실을 옥상 위로 한 층 더 올려 지붕을 덮는다. 서쪽 벽의 B 구간 자리에 옥상으로 나가는 문이 있다.
+    ph = top + cfg.penthouse
+    # 계단실과 로비 사이 벽 (건물 전체 높이 + 옥탑)
+    x.box("stairwell_wall", xa, BX, sy0 - tp, sy0, 0, ph, "plaster", face="y")
+    # A/B 구간 사이 가운데 벽: 옥상에서는 난간 높이까지
+    x.box("stair_divider", xa, x_land, a1, b0, 0, top + 1.0, "plaster", face="y")
+    # 옥상에서는 더 올라갈 계단이 없다. A 구간 자리는 아래로 뚫린 구멍이라 옥탑 서쪽 벽이 막는다
+    x.box("penthouse_west", xa - tp, xa, sy0 - tp, b0, top, ph, "facade_panel", face="x")
+    x.box("penthouse_door_head", xa - tp, xa, b0, BY, top + cfg.door_height, ph, "facade_panel", face="x")
+    x.box("penthouse_east", BX, BX + tw, sy0 - tp, BY + tw, top, ph, "facade_panel", face="x")
+    x.box("penthouse_north", xa - tp, BX, BY, BY + tw, top, ph, "facade_panel", face="y")
+    x.box("penthouse_roof", xa - tp - 0.15, BX + tw + 0.15, sy0 - tp - 0.15, BY + tw + 0.15, ph, ph + 0.15, "concrete")
+    x.box("penthouse_lining_e", BX - li, BX, sy0, BY, 0, ph, "plaster", cls="visual", face="x")
+    x.box("penthouse_lining_n", xa, BX, BY - li, BY, 0, ph, "plaster", cls="visual", face="y")
+    x.door_trim("penthouse_door", "y", b0, BY - 0.02, xa - tp, xa, top, cfg.door_height)
 
     r, t, n = cfg.riser, cfg.tread, cfg.risers_per_flight
     th = cfg.step_thickness
-    for f in range(1, cfg.floors):
+    for f in range(1, cfg.roof_level):   # 꼭대기 층에서 옥상으로 오르는 계단까지
         z0 = cfg.floor_z(f)
         for i in range(1, n):            # A 구간: +x 로 올라간다
             ztop = z0 + i * r
@@ -289,10 +306,10 @@ DEFAULTS = """
 
 
 def building_lights(cfg: BuildingConfig) -> str:
-    """하늘빛과 저무는 해. 실내등은 interior.py, 불빛은 hazards.py 가 만든다."""
+    """하늘빛과 한낮의 해 (남서쪽 하늘, 유리벽인 남쪽 면을 비춘다). 실내등은 interior.py, 불빛은 hazards.py 가 만든다."""
     return (f'<light name="sky" type="image" texture="sky" intensity="{SKY_INTENSITY}"/>\n    '
-            f'<light name="sun" type="directional" pos="0 0 30" dir="0.45 0.7 -0.5" '
-            f'diffuse="1.0 0.82 0.66" ambient="0.25 0.25 0.25" intensity="{SUN_INTENSITY}" castshadow="true"/>')
+            f'<light name="sun" type="directional" pos="0 0 60" dir="{SUN_DIR[0]} {SUN_DIR[1]} {SUN_DIR[2]}" '
+            f'diffuse="1.0 0.97 0.9" ambient="0.25 0.25 0.25" intensity="{SUN_INTENSITY}" castshadow="true"/>')
 
 
 def look_at_camera(name: str, pos, target, fovy: float = 45.0) -> str:

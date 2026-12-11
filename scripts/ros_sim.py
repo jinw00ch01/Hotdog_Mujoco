@@ -27,6 +27,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--floors", type=int, default=0, help="이 층까지 수색 (0 이면 꼭대기까지). 임무 노드의 top_floor 와 같게")
     ap.add_argument("--no-return", action="store_true", help="임무 노드가 복귀하지 않을 때 (return_home:=false)")
+    ap.add_argument("--scenario", default="random", choices=["random", "all"],
+                    help="random: 2~3개 층에 불 (기본). all: 모든 층에 불이 두세 곳씩 있는 예전 시나리오")
+    ap.add_argument("--seed", type=int, help="화재 시나리오의 씨앗 (같으면 같은 층에 같은 불. 없으면 매번 다르다)")
     ap.add_argument("--detector", default="camera", choices=["camera", "truth"],
                     help="camera: Body 카메라 그림에서 찾는다 (기본). truth: 정답 위치에서 가림만 따진다")
     ap.add_argument("--rate", type=float, default=1.0, help="실제 시간에 대한 배속 (1 이면 실제 속도, 0 이면 가장 빠르게)")
@@ -53,7 +56,11 @@ def main():
     sim = RosSim(node, detector=args.detector, top_floor=args.floors or None, return_home=not args.no_return,
                  spawn=args.spawn, rate=args.rate, lockstep=not args.no_lockstep,
                  camera_hz=0.0 if args.no_camera else args.camera_hz, chase_hz=0.0 if args.no_chase else args.camera_hz,
-                 verbose=not args.quiet)
+                 verbose=not args.quiet, scenario=None if args.scenario == "random" else args.scenario, seed=args.seed)
+    sc = sim.scene.scenario
+    if sc.fire_floors:
+        node.get_logger().info(f"화재 층: {', '.join(f'{f}층' for f in sc.fire_floors)} (seed {sc.seed}), "
+                               f"수색할 층: {', '.join(f'{f}층' for f in sim.runner.targets)}")
     log = node.get_logger()
     if not args.no_wait:
         log.info("임무 노드를 기다립니다 (hotdog/odom 구독, hotdog/cannon 발행).")

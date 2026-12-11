@@ -318,6 +318,25 @@ def _street(cfg: BuildingConfig, out: list[Prop]):
     add("building", BX + 9.0, -27.0, size=(11.0, 8.0, 12.0), color="0.6 0.58 0.52 1")
 
 
+def _roof(cfg: BuildingConfig, out: list[Prop]):
+    """옥상: 서쪽에 설비(물탱크, 실외기, 환기구), 가운데와 동쪽은 대피 장소로 비워 둔다."""
+    BX, BY = cfg.size_x, cfg.size_y
+    roof = cfg.roof_level
+
+    def add(kind, x, y, yaw=0.0, **kw):
+        out.append(Prop(kind, roof, x, y, yaw, **kw))
+
+    add("water_tank", 2.2, BY - 2.2)
+    for k in range(4):
+        add("ac_unit", 1.2 + 1.5 * k, 1.0, IN)
+    add("ac_unit", 5.4, BY - 1.2, OUT)
+    add("ac_unit", 6.9, BY - 1.2, OUT)
+    for x, y in ((4.6, 6.0), (9.2, 3.4), (9.2, 10.4), (14.5, BY - 1.0)):
+        add("roof_vent", x, y)
+    add("exit_sign", cfg.stair_x0 - cfg.partition - 0.04, BY - cfg.flight_width / 2, PI)
+    add("antenna", BX - 1.0, BY - 1.0, dz=cfg.penthouse + 0.15)
+
+
 def default_props(cfg: BuildingConfig) -> list[Prop]:
     out: list[Prop] = []
     for floor in range(1, cfg.floors + 1):
@@ -332,5 +351,6 @@ def default_props(cfg: BuildingConfig) -> list[Prop]:
             else:
                 fill(placer)
         _common(cfg, floor, out)
+    _roof(cfg, out)
     _street(cfg, out)
     return out

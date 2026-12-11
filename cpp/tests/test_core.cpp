@@ -294,6 +294,190 @@ static void test_mission() {
   CHECK(mission.map(1)->clearance(person) == 0.0);
 }
 
+// 갈 층을 정해 준 임무: 층 셋 가운데 3층만 수색한다. 1 · 2층은 계단만 지나가고, 2층에서 3층으로 가는 계단에
+// 불이 있어 계단 앞에서 올려다보고 끈 다음에 올라간다.
+static void test_mission_targets() {
+  std::printf("mission targets\n");
+  const Ascii a(kTwoRooms);
+  MissionConfig cfg;
+  cfg.floors = 3;
+  cfg.top_floor = 3;
+  cfg.return_home = true;
+  Mission mission(cfg);
+  for (int f = 1; f <= 3; ++f) {
+    mission.set_floor_map(f, a.map());
+    mission.set_viewpoints(f, {{Ascii::at(3, 8), true, 0}, {Ascii::at(18, 2), true, 0}});
+  }
+  const Vec2 a_foot = Ascii::at(20, 8), a_top = Ascii::at(21.5, 8), b_top = Ascii::at(21.5, 9.5),
+             b_foot = Ascii::at(20, 9.5);
+  mission.set_stairs(a_foot, a_top, b_top, b_foot);
+  mission.set_stair_zone(Ascii::at(20.8, 7.0), Ascii::at(22.5, 10.4));
+  const Vec2 home = Ascii::at(1.5, 1.5);
+  mission.set_home(home);
+  mission.set_targets({3, 3});
+  CHECK(mission.targets().size() == 1);
+
+  std::vector<FakeFire> fires = {{2, Ascii::at(21.6, 8.1)}, {3, Ascii::at(14, 2)}};      // 앞의 것이 계단의 불
+  Robot robot{home, 0.0};
+  mission.start(1, robot.pos, 0.0);
+
+  const double dt = 0.02;
+  int found_fire = 0, fire_out = 0, floor_start = 0, floor_done = 0, stairs_start = 0, done = 0, bad = 0;
+  bool climbed_through_fire = false, sprayed_on_stairs_floor = false;
+  double stair_fire_from = -1.0;       // 계단의 불을 끄기 시작한 자리에서 a_foot 까지의 거리
+  Output out;
+  for (int step = 0; step < 90000; ++step) {
+    Input in;
+    in.time = step * dt;
+    in.x = robot.pos.x;
+    in.y = robot.pos.y;
+    in.yaw = robot.yaw;
+    std::vector<Detection> det;
+    in.det_fresh = step % 5 == 0;
+    if (in.det_fresh) {
+      for (const FakeFire& f : fires) {
+        const Vec2 d = f.pos - robot.pos;
+        if (f.floor == mission.floor() && f.hp > 0.0 && norm(d) < 6.0 &&
+            std::fabs(wrap(std::atan2(d.y, d.x) - robot.yaw)) < 0.9) {
+          det.push_back({Kind::Fire, f.pos.x, f.pos.y, 0.4, 0.5});
+        }
+      }
+    }
+    in.det = det.data();
+    in.n_det = static_cast<int>(det.size());
+    out = mission.step(in);
+    robot.move(out.cmd, dt);
+    if (out.spray) {
+      for (FakeFire& f : fires) {
+        const Vec2 d = f.pos - robot.pos;
+        const double aim = wrap(std::atan2(d.y, d.x) - (robot.yaw + out.pan));
+        if (f.floor == mission.floor() && norm(d) < 4.0 && std::fabs(aim) < 0.2) f.hp -= dt;
+      }
+      if (mission.floor() == 2) {
+        sprayed_on_stairs_floor = true;
+        if (stair_fire_from < 0.0) stair_fire_from = dist(robot.pos, a_foot);
+      }
+    }
+    Event e;
+    while (mission.poll_event(e)) {
+      switch (e.type) {
+        case EventType::FireFound: ++found_fire; break;
+        case EventType::FireOut: ++fire_out; break;
+        case EventType::FloorStart: ++floor_start; CHECK(e.floor == 3); break;
+        case EventType::FloorDone: ++floor_done; break;
+        case EventType::StairsStart:
+          ++stairs_start;
+          if (e.floor == 2 && stairs_start == 2 && fires[0].hp > 0.0) climbed_through_fire = true;
+          break;
+        case EventType::MissionDone: ++done; break;
+        case EventType::Failed:
+        case EventType::FireGiveUp:
+        case EventType::ViewpointSkipped:
+        case EventType::Stuck: ++bad; break;
+        default: break;
+      }
+    }
+    if (out.state == State::Done || out.state == State::Failed) break;
+  }
+  CHECK(out.state == State::Done);
+  CHECK(floor_start == 1 && floor_done == 1);                   // 3층만 수색했다
+  CHECK(found_fire == 2 && fire_out == 2);
+  CHECK(sprayed_on_stairs_floor && !climbed_through_fire);      // 계단의 불을 끄고 나서 올라갔다
+  CHECK(stair_fire_from >= 0.0 && stair_fire_from < 0.3);       // 계단 앞에 선 채로 껐다 (계단실로 다가가지 않는다)
+  CHECK(stairs_start == 3);                                     // 1→2, 2→3, 그리고 내려올 때 한 번
+  CHECK(done == 1 && bad == 0);
+  CHECK(dist(robot.pos, home) < 0.5 && mission.floor() == 1);
+  for (const Object& o : mission.objects()) {
+    if (o.kind == Kind::Fire) CHECK(o.status == Status::Extinguished && o.stairs == (o.floor == 2));
+  }
+}
+
+// 큰불 하나를 멀리서 양쪽 끝만 번갈아 보면 중심 어림이 1.4 m 떨어져 불 둘로 세게 된다. 다가가서 온전히 보이면
+// 둘을 하나로 합쳐야 한다. 합치지 않으면 헛짚은 쪽을 끄러 갔다가 불이 안 보여 포기한 것으로 남는다.
+static void test_merge_fires() {
+  std::printf("merge fires\n");
+  const Ascii a(kTwoRooms);
+  MissionConfig cfg;
+  cfg.floors = 1;
+  cfg.top_floor = 1;
+  Mission mission(cfg);
+  mission.set_floor_map(1, a.map());
+  mission.set_viewpoints(1, {{Ascii::at(3, 8), true, 0}, {Ascii::at(18, 2), true, 0}});
+  const Vec2 home = Ascii::at(1.5, 1.5);
+  mission.set_home(home);
+  FakeFire fire{1, Ascii::at(19, 8.5)};                         // 오른쪽 방 안쪽
+  const double full_size = 1.15, part_size = 0.5;
+  Robot robot{home, 0.0};
+  mission.start(1, robot.pos, 0.0);
+
+  const double dt = 0.02;
+  int found_fire = 0, merged = 0, merged_id = 0, fire_out = 0, done = 0, bad = 0, far_views = 0;
+  std::size_t most_fires = 0;
+  Output out;
+  for (int step = 0; step < 60000; ++step) {
+    Input in;
+    in.time = step * dt;
+    in.x = robot.pos.x;
+    in.y = robot.pos.y;
+    in.yaw = robot.yaw;
+    std::vector<Detection> det;
+    in.det_fresh = step % 5 == 0;
+    const Vec2 d = fire.pos - robot.pos;
+    if (in.det_fresh && fire.hp > 0.0 && norm(d) < 6.0 && std::fabs(wrap(std::atan2(d.y, d.x) - robot.yaw)) < 0.9 &&
+        mission.map(1)->sight(robot.pos, fire.pos)) {
+      if (norm(d) > 3.0) {                                      // 멀리서는 한쪽 끝만 보인다: 처음에는 위쪽, 그 뒤로는 아래쪽
+        const double off = far_views++ < 5 ? 0.7 : -0.7;
+        det.push_back({Kind::Fire, fire.pos.x, fire.pos.y + off, 0.4, part_size});
+      } else {
+        det.push_back({Kind::Fire, fire.pos.x, fire.pos.y, 0.4, full_size});
+      }
+    }
+    in.det = det.data();
+    in.n_det = static_cast<int>(det.size());
+    out = mission.step(in);
+    robot.move(out.cmd, dt);
+    if (out.spray) {
+      const double aim = wrap(std::atan2(d.y, d.x) - (robot.yaw + out.pan));
+      if (norm(d) < 4.0 && std::fabs(aim) < 0.2) fire.hp -= dt;
+    }
+    std::size_t fires = 0;
+    for (const Object& o : mission.objects()) fires += o.kind == Kind::Fire;
+    most_fires = std::max(most_fires, fires);
+    Event e;
+    while (mission.poll_event(e)) {
+      switch (e.type) {
+        case EventType::FireFound: ++found_fire; break;
+        case EventType::FireMerged: ++merged; merged_id = e.id; break;
+        case EventType::FireOut: ++fire_out; break;
+        case EventType::MissionDone: ++done; break;
+        case EventType::Failed:
+        case EventType::FireGiveUp:
+        case EventType::ViewpointSkipped:
+        case EventType::Stuck: ++bad; break;
+        default: break;
+      }
+    }
+    if (out.state == State::Done || out.state == State::Failed) break;
+  }
+  CHECK(out.state == State::Done && done == 1);
+  CHECK(found_fire == 2 && most_fires == 2);                    // 처음에는 둘로 셌다
+  CHECK(merged == 1);
+  CHECK(fire_out == 1 && bad == 0);                             // 하나로 합쳐서 한 번 껐고, 포기한 것이 없다
+  CHECK(fire.hp <= 0.0);
+  int fires = 0;
+  for (const Object& o : mission.objects()) {
+    if (o.kind != Kind::Fire) continue;
+    ++fires;
+    CHECK(o.id != merged_id);
+    CHECK(o.status == Status::Extinguished);
+    CHECK(dist(o.pos, fire.pos) < 0.3 && std::fabs(o.size - full_size) < 1e-9);
+  }
+  CHECK(fires == 1);
+  // 헛짚은 자리의 접근 금지 구역도 풀렸다 (꺼진 불 둘레는 다시 다닐 수 있다)
+  CHECK(mission.map(1)->clearance({fire.pos.x, fire.pos.y + 0.7}) > 0.0);
+  CHECK(mission.map(1)->clearance({fire.pos.x, fire.pos.y - 0.7}) > 0.0);
+}
+
 // 계단 위에서 굳는 가짜 로봇: 굳으면 움직이라는 명령을 듣지 않고, 서 있으라는 명령을 0.5초 받아야 풀린다.
 // thaws 가 false 면 끝내 풀리지 않는다.
 static void run_stairs_stall(bool thaws, int& stalls, State& end) {
@@ -512,6 +696,8 @@ int main() {
   test_planner();
   test_follower();
   test_mission();
+  test_mission_targets();
+  test_merge_fires();
   test_stairs_stall();
   test_fall_and_aim();
   test_water();

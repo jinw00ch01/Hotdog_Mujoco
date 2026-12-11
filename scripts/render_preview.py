@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""창 없이 미리보기 그림을 docs/images/ 에 만든다 (Filament PBR 렌더러, GPU 필요)."""
+"""창 없이 미리보기 그림을 docs/images/ 에 만든다 (Filament PBR 렌더러, GPU 필요).
 
+화재 시나리오는 씨앗 1 로 고정한다 (6층과 8층에 불). 씨앗을 바꾸면 불을 비추는 그림의 카메라 자리도 따라간다.
+"""
+
+import math
 import os
 import sys
 from pathlib import Path
@@ -17,11 +21,14 @@ from hotdog.render import FilamentRenderer, LampShadows, free_camera
 from hotdog.scene import make_scene, set_markers
 
 
+SEED = 1
+
+
 def main():
     out = ROOT / "docs" / "images"
     out.mkdir(parents=True, exist_ok=True)
-    scene = make_scene(spawn="stairs", lidar_markers=360)
-    model, data, cfg = scene.model, scene.data, scene.cfg
+    scene = make_scene(spawn="stairs", lidar_markers=360, seed=SEED)
+    model, data, cfg, sc = scene.model, scene.data, scene.cfg, scene.scenario
     controller = StandController(scene.robot)
     renderer = FilamentRenderer(model, 1280, 720)
     shadows = LampShadows(model, 6)
@@ -58,10 +65,24 @@ def main():
     shot("street.png", free_camera([ex, -1.0, 1.6], 11.0, 115, -8))
     shot("lobby.png", free_camera([ex, 5.0, 0.9], 6.0, 70, -16))
     shot("corridor.png", free_camera([8.0, cfg.size_y / 2, 1.2], 7.5, 180, -8))
-    shot("office_fire_2f.png", free_camera([8.4, 2.9, cfg.floor_z(2) + 0.7], 6.0, 78, -20))
-    shot("lobby_fire_7f.png", free_camera([lobby[0] + 4.0, 4.4, cfg.floor_z(7) + 0.8], 6.5, 65, -14))
+    # 불: 남쪽 방의 보통 불은 유리벽 바로 안쪽에서 방문 쪽으로, 로비의 큰불은 로비 안 북서쪽에서 본다
+    rooms = cfg.rooms()
+    south = [f for f in sc.fires if not f.big and not f.stairs and f.y < rooms["corridor"][2]]
+    big = [f for f in sc.fires if f.big and f.x > lobby[0]]
+    stair = [f for f in sc.fires if f.stairs]
+    if south:
+        f = max(south, key=lambda f: f.scale)
+        back = min(6.0, (f.y - 0.3) / (math.cos(math.radians(20)) * math.sin(math.radians(78))))
+        shot("office_fire.png", free_camera([f.x, f.y, cfg.floor_z(f.floor) + 0.7], back, 78, -20))
+    if big:
+        f = big[0]
+        shot("big_fire.png", free_camera([f.x - 0.6, f.y + 0.4, cfg.floor_z(f.floor) + 1.25], 6.0, -52, -6))
+    if stair:
+        f = stair[0]                                       # 아래층 계단 앞에서 올려다본 계단참의 불
+        shot("stair_fire.png", free_camera([f.x - 1.2, f.y, cfg.floor_z(f.floor) + f.dz + 0.2], 4.6, 0, 12))
     top_z = cfg.floors * cfg.floor_height                  # 길 건너 인도에서 올려다본 모습
     shot("tower.png", free_camera([cfg.size_x / 2 - 2, 0.0, top_z * 0.48], 34.2, 150, 19))
+    shot("rooftop.png", free_camera([cfg.size_x / 2 + 1.5, cfg.size_y / 2, top_z + 0.8], 24.0, 118, -28))
 
     # 층별 평면도: 그 층 천장보다 위에 있는 것을 모두 치우고 위에서 내려다본다
     # 잠든 상자의 도형도 옮겨야 하므로 여기서부터는 잠자기 옵션을 끈다 (켜 두면 위치를 다시 계산하지 않는다)

@@ -46,7 +46,7 @@ class MissionNode : public rclcpp::Node {
     top_floor_ = static_cast<int>(declare_parameter<int>("top_floor", 0));       // 0 이면 꼭대기 층까지
     return_home_ = declare_parameter<bool>("return_home", true);
     walk_speed_ = declare_parameter<double>("walk_speed", 0.0);                  // 0 이면 기본값
-    water_speed_ = declare_parameter<double>("water_speed", 7.0);
+    water_speed_ = declare_parameter<double>("water_speed", 8.5);
     autostart_ = declare_parameter<bool>("autostart", true);
 
     const auto latched = rclcpp::QoS(1).reliable().transient_local();
@@ -118,6 +118,9 @@ class MissionNode : public rclcpp::Node {
     }
     const auto& s = msg.stairs;
     mission->set_stairs({s[0], s[1]}, {s[2], s[3]}, {s[4], s[5]}, {s[6], s[7]});
+    const auto& z = msg.stair_zone;
+    if (z[2] > z[0] && z[3] > z[1]) mission->set_stair_zone({z[0], z[1]}, {z[2], z[3]});
+    mission->set_targets(std::vector<int>(msg.target_floors.begin(), msg.target_floors.end()));
     mission->set_home({msg.home_x, msg.home_y});
     floor_height_ = msg.floor_height > 0.0 ? msg.floor_height : 2.7;
     floors_ = floors;
@@ -267,7 +270,7 @@ class MissionNode : public rclcpp::Node {
   int top_floor_ = 0;
   bool return_home_ = true;
   double walk_speed_ = 0.0;
-  double water_speed_ = 7.0;
+  double water_speed_ = 8.5;
   bool autostart_ = true;
 
   std::unique_ptr<hotdog::Mission> mission_;

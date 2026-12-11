@@ -47,11 +47,15 @@ def free_poses(grid, count: int, rng, margin: float = 0.45):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--poses", type=int, default=60, help="층마다 볼 자리 수")
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=0, help="볼 자리를 고르는 씨앗")
+    ap.add_argument("--scenario", default="random", choices=["random", "all"],
+                    help="random: 2~3개 층에 불 (기본). all: 모든 층에 불이 두세 곳씩 있는 예전 시나리오")
+    ap.add_argument("--fire-seed", type=int, default=1, help="화재 시나리오의 씨앗 (--scenario random 일 때)")
     ap.add_argument("--image", type=Path, help="감지 상자를 그린 그림을 모아 저장할 파일")
     args = ap.parse_args()
 
-    scene = make_scene(lamp_shadows=False)
+    scene = make_scene(lamp_shadows=False, scenario=None if args.scenario == "random" else args.scenario,
+                       seed=args.fire_seed)
     m, d, cfg, sc = scene.model, scene.data, scene.cfg, scene.scenario
     camera, truth = CameraDetector(scene), TruthDetector(scene)
     grids = build_grids(m, d, cfg)
@@ -91,6 +95,9 @@ def main():
                 shots.append((len({s.kind for s in seen}) + (any(s.kind == PERSON for s in seen)), spread,
                               (float(x), float(y), floor, float(yaw))))
 
+    if sc.fire_floors:
+        print(f"화재 층: {', '.join(f'{f}층' for f in sc.fire_floors)} (seed {sc.seed})  불 {len(sc.fires)}곳 "
+              f"(큰불 {sum(f.big for f in sc.fires)}, 계단 {sum(f.stairs for f in sc.fires)}), 사람 {len(sc.people)}명")
     print(f"자리 {frames}곳 (층마다 {args.poses}곳), 그림 한 장에 평균 {spent / frames * 1e3:.1f} ms\n")
     print("종류   감지 수  위치 오차 (m) 중앙값 / 90% / 최대    크기 오차 (m) 평균    정답 감지기와 둘 다 / 카메라만 / 정답만")
     for k, name in NAMES.items():

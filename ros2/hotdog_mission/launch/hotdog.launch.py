@@ -24,7 +24,10 @@ def sim_process(context):
         if not os.path.exists(path):
             raise RuntimeError(f"{path} 가 없습니다. repo:=<Hotdog_Mujoco 저장소> 를 확인하세요.")
     value = lambda name: LaunchConfiguration(name).perform(context)
-    cmd = [python, script, "--floors", value("top_floor"), "--detector", value("detector"), "--rate", value("rate")]
+    cmd = [python, script, "--floors", value("top_floor"), "--detector", value("detector"), "--rate", value("rate"),
+           "--scenario", value("scenario")]
+    if value("seed"):
+        cmd += ["--seed", value("seed")]
     if value("return_home").lower() in ("false", "0"):
         cmd.append("--no-return")
     if value("camera").lower() in ("false", "0"):
@@ -46,6 +49,9 @@ def generate_launch_description():
         DeclareLaunchArgument("autostart", default_value="true",
                               description="바로 시작한다. false 면 HUD 의 '임무 시작' 단추를 기다린다"),
         DeclareLaunchArgument("detector", default_value="camera", description="camera 또는 truth"),
+        DeclareLaunchArgument("scenario", default_value="random",
+                              description="random: 2~3개 층에 불. all: 모든 층에 불이 두세 곳씩"),
+        DeclareLaunchArgument("seed", default_value="", description="화재 시나리오의 씨앗 (비우면 매번 다르다)"),
         DeclareLaunchArgument("rate", default_value="1.0", description="실제 시간에 대한 배속 (0 이면 가장 빠르게)"),
         DeclareLaunchArgument("camera", default_value="true", description="카메라 그림을 내보낸다"),
         DeclareLaunchArgument("hud", default_value="true", description="웹 HUD 를 띄운다"),
