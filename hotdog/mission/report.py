@@ -14,7 +14,16 @@ STATE_COLOR = {core.SEARCH: (40, 110, 220), core.SCAN: (40, 110, 220), core.APPR
                core.RECOVER: (0, 0, 0)}
 
 
+TRACK_WIDTH = (2, 4)     # 지나간 길의 굵기: 첫 로봇은 가늘게, 둘째 로봇은 굵게
+
+
 def draw_floor(runner, floor: int, scale: int = SCALE) -> Image.Image:
+    """runner: MissionRunner 하나, 또는 Team (로봇마다의 길을 굵기를 달리해 같이 그린다)."""
+    runners = list(getattr(runner, "runners", [runner]))
+    plan = getattr(runner, "plan", None)
+    # 살필 곳은 그 층을 맡은 로봇의 것을 그린다
+    owner = next((r for r, mine in zip(runners, plan or []) if floor in mine), runners[0])
+    runner = runners[0]
     g = runner.grids[floor]
     ny, nx = g.occ.shape
     img = np.full((ny, nx, 3), 245, dtype=np.uint8)
@@ -33,12 +42,14 @@ def draw_floor(runner, floor: int, scale: int = SCALE) -> Image.Image:
         dr.ellipse([cx - r, cy - r, cx + r, cy + r], **kw)
 
     # 지나간 길 (상태마다 색)
-    tr = runner.track
-    for i in range(1, len(tr.xy)):
-        if tr.floor[i] != floor or tr.floor[i - 1] != floor:
-            continue
-        dr.line([px(*tr.xy[i - 1]), px(*tr.xy[i])], fill=STATE_COLOR.get(tr.state[i], (40, 110, 220)), width=2)
-    for x, y, scan, state in runner.core.viewpoints(floor):
+    for k, r in enumerate(runners):
+        tr = r.track
+        for i in range(1, len(tr.xy)):
+            if tr.floor[i] != floor or tr.floor[i - 1] != floor:
+                continue
+            dr.line([px(*tr.xy[i - 1]), px(*tr.xy[i])], fill=STATE_COLOR.get(tr.state[i], (40, 110, 220)),
+                    width=TRACK_WIDTH[min(k, len(TRACK_WIDTH) - 1)])
+    for x, y, scan, state in owner.core.viewpoints(floor):
         color = {0: (160, 160, 160), 1: (30, 160, 70), 2: (200, 0, 200)}[state]
         dot(x, y, 6, outline=color, width=2)
     sc = runner.scene.scenario
@@ -48,9 +59,10 @@ def draw_floor(runner, floor: int, scale: int = SCALE) -> Image.Image:
             dot(f.x, f.y, 7, fill=(230, 60, 20) if burning else None, outline=(230, 60, 20), width=2)
     for p in sc.people:
         if p.floor == floor:
-            found = p.name in runner.detector.seen
+            found = any(p.name in r.detector.seen for r in runners)
             dot(p.x, p.y, 6, fill=(20, 140, 230) if found else None, outline=(20, 140, 230), width=2)
-    dr.text((6, 4), f"{floor}F", fill=(0, 0, 0))
+    label = f"{floor}F" + (f"  {owner.scene.name}" if plan and len(runners) > 1 and floor in owner.targets else "")
+    dr.text((6, 4), label, fill=(0, 0, 0))
     bottom = int(px(0.0, -SOUTH)[1])
     return im.crop((0, 0, im.width, min(bottom, im.height)))
 
@@ -60,8 +72,9 @@ def draw_map(runner, floors: list[int] | None = None, columns: int = 2, scale: i
 
     빨강 원: 불 (속이 빈 것은 꺼진 불), 파랑 원: 사람 (속이 찬 것은 찾은 사람), 초록 고리: 둘러본 곳.
     길의 색: 파랑 수색, 주황 불로 접근, 빨강 소화, 보라 계단으로 가는 길과 계단, 회색 복귀.
+    runner 가 Team 이면 첫 로봇(Hotdog1)의 길은 가늘게, 둘째(Hotdog2)의 길은 굵게 그린다.
     """
-    floors = floors or list(getattr(runner, "targets", None) or range(1, int(runner.core.config.top_floor) + 1))
+    floors = floors or list(getattr(runner, "targets", None) or range(1, int(runner.top) + 1))
     tiles = [draw_floor(runner, f, scale) for f in floors]
     w, h = tiles[0].size
     columns = min(columns, len(tiles))
@@ -78,6 +91,14 @@ def print_summary(s: dict, wall: float) -> None:
           f"걸은 거리 {s['distance']:.0f} m)")
     if s.get("scout") and s["scout"].get("scan_time") is not None:
         print(f"  드론 정찰 {s['scout']['scan_time']:.0f} 초 + 로봇 임무 {s['mission_time']:.0f} 초")
+    if len(s.get("robots", [])) > 1:
+        for r in s["robots"]:
+            if not r["targets"]:
+                print(f"  {r['name']}: 맡은 층 없음")
+                continue
+            took = f"{r['mission_time']:.0f} 초" if r.get("mission_time") is not None else "끝내지 못함"
+            print(f"  {r['name']}: {', '.join(f'{f}층' for f in r['targets'])}  {r['state']}  {took}, "
+                  f"걸은 거리 {r['distance']:.0f} m, 다른 로봇을 기다린 시간 {r['waited']:.0f} 초 ({r['yields']}번)")
     print(f"  불: {s['fires_total']}곳 가운데 {s['fires_found']}곳 발견, {s['fires_out']}곳 꺼짐"
           f" (포기 {s['fires_gave_up']}, 꺼졌다고 잘못 판단 {s['fires_wrongly_believed_out']},"
           f" 헛것이나 두 번 센 것 {s['fires_extra']}, 위치 오차 평균 {s['fire_position_error']:.2f} m)")

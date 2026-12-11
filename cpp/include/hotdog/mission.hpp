@@ -15,6 +15,13 @@
 // top_floor 까지 모두 수색한다.
 // 걷다가 한자리에 묶이면 Recover (뒤로 물러났다가 길을 다시 찾는다), 넘어지면 Failed.
 //
+// 로봇이 여러 대면 저마다 Mission 을 하나씩 갖고, 서로의 자리와 "계단 차지"(Peer)를 주고받는다.
+//   계단: 한 층의 계단 앞(두 계단 입구 둘레)과 그 사이 계단은 한 번에 한 대만 쓴다. 차지는 층의 구간 [lo, hi] 로
+//         적는다 (lo 층 계단 앞 ~ hi 층 계단 앞). 계단을 타려는 로봇은 방향과 내릴 층도 함께 알린다. 올라가는
+//         로봇이 지나갈 층들을 내려가려는 로봇이 지나가야 하면, 나중에 온 쪽이 계단 앞 구역 밖(층 안)에서 기다린다.
+//         계단 안에서 마주 서면 둘 다 비켜설 곳이 없기 때문이다. 같은 방향이면 한 층 뒤에서 따라간다.
+//   층 안: 길을 찾을 때 다른 로봇의 자리를 피해 가고, 바로 앞에 다른 로봇이 있으면 서서 돌아갈 길을 다시 찾는다.
+//
 // 이 클래스는 시뮬레이터를 모른다. 매 틱 로봇의 자세와 인식 결과(Detection)를 받고 속도 명령과 물대포 명령을 낸다.
 #pragma once
 
@@ -44,6 +51,8 @@ enum class EventType : int {
   StairsDone = 12, ReturnStart = 13, MissionDone = 14, Fell = 15, Stuck = 16, Failed = 17,
   StairsStall = 18,
   FireMerged = 19,                 // 둘로 센 불이 같은 불이었다 (id 는 없어진 쪽의 번호)
+  Yield = 20,                      // 다른 로봇을 기다린다 (id 는 그 로봇의 번호)
+  FireOutByPeer = 21,              // 알고 있던 불을 다른 로봇이 껐다고 알려 왔다
 };
 
 struct MissionConfig {
@@ -70,6 +79,14 @@ struct MissionConfig {
   int stair_look_frames = 3;       // 계단을 올려다보며 받을 인식 결과의 수. 이만큼 보고 불이 없으면 올라간다
   double stair_look_time = 8.0;    // 올려다보는 시간의 한도 (s). 인식 결과가 안 와도 이 뒤에는 올라간다
   double fall_up_z = 0.3;          // 몸통 위쪽 축의 z 성분이 이보다 작으면 넘어진 것
+  // 로봇이 여러 대일 때
+  int id = 0;                      // 이 로봇의 번호. 서로 비켜야 할 때 번호가 작은 쪽이 먼저 간다
+  double front_radius = 2.0;       // 계단 앞 구역: 두 계단 입구의 가운데에서 이 거리 안 (m)
+  double peer_ahead = 1.2;         // 가는 길의 이만큼 앞까지 다른 로봇이 있는지 본다 (m)
+  double peer_block = 0.6;         // 그 길에서 이 거리 안에 다른 로봇이 있으면 선다 (m)
+  double peer_radius = 0.5;        // 길을 찾을 때 다른 로봇을 이 반지름의 원으로 피한다 (m)
+  double peer_patience = 4.0;      // 앞의 로봇 때문에 이만큼 서 있었으면 돌아갈 길을 다시 찾는다 (s). 번호가 작은 쪽은 1초
+  double peer_timeout = 180.0;     // 계단을 이만큼 기다려도 안 비면 그냥 간다 (s). 상대가 쓰러졌을 때를 위한 것
 };
 
 struct Detection {
@@ -106,6 +123,15 @@ struct Viewpoint {
   int state = 0;           // 0 아직, 1 다녀옴, 2 건너뜀
 };
 
+// 다른 로봇이 알려 온 것 (그 로봇의 Output 과 자세에서 만든다).
+struct Peer {
+  int id = 0;
+  double x = 0.0, y = 0.0, z = 0.0;    // 몸통 중심 (m)
+  int claim_lo = 0, claim_hi = 0;      // 계단 차지: lo 층 계단 앞 ~ hi 층 계단 앞 (없으면 0)
+  int claim_dir = 0;                   // +1 올라가는 중, -1 내려가는 중, 0 계단 앞에 있기만 함
+  int claim_stop = 0;                  // 그 방향으로 가다가 계단을 벗어날 층 (방향이 0 이면 뜻이 없다)
+};
+
 struct Input {
   double time = 0.0;                   // s
   double x = 0.0, y = 0.0, z = 0.0;    // 몸통 중심 (m)
@@ -114,6 +140,8 @@ struct Input {
   const Detection* det = nullptr;      // 이번 인식 결과
   int n_det = 0;
   bool det_fresh = false;              // 이번 틱에 새 인식 결과가 들어왔는가 (비어 있어도 새 결과다)
+  const Peer* peers = nullptr;         // 다른 로봇들 (없으면 혼자 하는 임무와 똑같이 움직인다)
+  int n_peers = 0;
 };
 
 struct Output {
@@ -125,6 +153,8 @@ struct Output {
   int target = -1;                     // 지금 끄려는 불의 번호
   Vec2 goal;
   int viewpoints_done = 0, viewpoints_total = 0;
+  int claim_lo = 0, claim_hi = 0, claim_dir = 0, claim_stop = 0;   // 이 로봇의 계단 차지 (다른 로봇에게 Peer 로 알린다)
+  bool waiting = false;                // 다른 로봇을 기다리느라 서 있다
 };
 
 class HOTDOG_API Mission {
@@ -140,7 +170,12 @@ class HOTDOG_API Mission {
   void set_home(Vec2 home) { home_ = home; }
   // 수색할 층들 (드론이 찾은 화재 층). 비우면 시작한 층부터 top_floor 까지 모두. start 전에 부른다.
   void set_targets(std::vector<int> floors);
+  // 다른 로봇이 맡은 층들. 그 층을 지나가다 본 불은 계단 앞을 막는 것(계단 앞 구역 가까이의 불과 계단참의 불)만 끈다.
+  void set_peer_floors(std::vector<int> floors) { peer_floors_ = std::move(floors); }
+  // 다른 로봇이 (floor, pos) 의 불을 껐다고 알려 왔다. 내가 알던 불이면 꺼진 것으로 적고, 끄러 가던 중이면 그만둔다.
+  void note_fire_out(int floor, Vec2 pos, double size);
   const std::vector<int>& targets() const { return targets_; }
+  bool retreating() const { return retreat_; }     // 마주 오는 로봇에게 계단 앞을 내주려고 물러나는 중
 
   void start(int floor, Vec2 pos, double time);
   void set_paused(bool paused);
@@ -197,6 +232,18 @@ class HOTDOG_API Mission {
   void begin_recover();
   void fail();
   bool on_stairs() const;
+  // 다른 로봇과 길 나누기
+  Vec2 front_center() const { return (a_foot_ + b_foot_) * 0.5; }
+  bool same_floor(const Peer& p) const { return std::fabs(p.z - z_) < 1.2; }
+  int stop_floor(int dir) const;
+  bool claim_free(int lo, int hi, int dir, int* blocker = nullptr) const;
+  bool try_claim(int lo, int hi, int dir);
+  void release_claim();
+  void wait_for(int peer);
+  bool pick_retreat(Vec2& out) const;
+  int stairs_dir() const;
+  Vec2 foot_goal(Vec2 foot, double& reach) const;
+  Command traffic(Command cmd);
   bool stalled(const Command& cmd);
   void check_stuck(const Command& cmd);
   Command stairs_command();
@@ -217,6 +264,7 @@ class HOTDOG_API Mission {
   Vec2 zone_lo_, zone_hi_;
   bool have_zone_ = false;
   std::vector<int> targets_;       // set_targets 로 받은 것
+  std::vector<int> peer_floors_;   // 다른 로봇이 맡은 층
   std::vector<int> plan_floors_;   // 이번 임무에서 수색할 층 (오름차순)
 
   State state_ = State::Idle;
@@ -253,7 +301,24 @@ class HOTDOG_API Mission {
   double stairs_pause_until_ = 0.0;
   int recover_count_ = 0;
 
+  std::vector<Peer> peers_;        // 이번 틱에 받은 다른 로봇들
+  int claim_lo_ = 0, claim_hi_ = 0, claim_dir_ = 0, claim_stop_ = 0;
+  bool retreat_ = false;           // 계단 앞 구역에 있다가 마주 오는 로봇에게 자리를 내주려고 구역 밖으로 물러나는 중
+  Vec2 retreat_goal_;
+  bool waiting_ = false;           // 이번 틱에 다른 로봇을 기다렸다
+  int wait_peer_ = -1;
+  double wait_t0_ = -1.0;          // 기다리기 시작한 때 (기다리지 않으면 음수)
+  bool wait_emitted_ = false;
+  double peer_replan_t_ = -1e9;    // 다른 로봇 때문에 마지막으로 길을 다시 찾은 때
+
   std::deque<Event> events_;
 };
+
+// 수색할 층들을 로봇들에게 나눈다. 돌려주는 것은 층마다 맡을 로봇의 번호 (floors 와 같은 순서).
+// 가장 늦게 끝나는 로봇이 가장 빨리 끝나도록 나누고, 같으면 모두의 시간을 더한 것이 짧은 쪽을 고른다.
+// 한 로봇의 시간은 (맡은 층 수 x search_time) + (맡은 가장 높은 층까지 오르내리는 층 수 x stair_time) 로 어림한다.
+// 가장 높은 층이 든 묶음이 0번 로봇의 것이다: 0번이 앞장서서 올라가야 뒤따르는 로봇의 길을 막지 않는다.
+HOTDOG_API std::vector<int> assign_floors(const std::vector<int>& floors, int robots, double search_time = 320.0,
+                                          double stair_time = 19.0);
 
 }  // namespace hotdog

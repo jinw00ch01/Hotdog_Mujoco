@@ -147,7 +147,7 @@ class ScoutRunner:
     # --- 결과 ---------------------------------------------------------------
     def summary(self) -> dict:
         """정찰이 보고한 것과 시나리오의 정답을 견준 결과."""
-        from .runner import MissionRunner
+        from .runner import match
 
         sc, cfg = self.scene.scenario, self.scene.cfg
         sights = [s for s in self.core.sightings() if s.confirmed]
@@ -158,8 +158,8 @@ class ScoutRunner:
         smokes = [s for s in inside if s.kind == core.SMOKE]
         people = [s for s in inside if s.kind == core.PERSON]
         plumes = [s for s in sights if s.outside]
-        fires_ok, fires_extra, _ = MissionRunner._match([f for f in sc.fires if not f.stairs], fires, 2.0)
-        people_ok, people_extra, _ = MissionRunner._match(sc.people, people, 1.5)
+        fires_ok, fires_extra, _ = match([f for f in sc.fires if not f.stairs], fires, 2.0)
+        people_ok, people_extra, _ = match(sc.people, people, 1.5)
         plume_floors = sorted({int(s.floor) for s in plumes if s.floor > 0})
         return {
             "state": core.SCOUT_STATES[self.state], "scan_time": self.scan_time, "frames": self.frames,

@@ -12,6 +12,8 @@ constexpr double kViewpointReach = 0.30;
 constexpr double kStairFootReach = 0.15;
 constexpr double kStairReach = 0.25;       // 계단 경로의 점에 닿았다고 보는 거리 (m)
 constexpr double kStandReach = 0.25;
+constexpr double kFrontEnter = 0.6;        // 계단 앞 구역의 이만큼 밖에서 차지를 얻는다 (못 얻으면 여기서 기다린다) (m)
+constexpr double kFrontLeave = 0.9;        // 이만큼 밖으로 나가면 차지를 놓는다 (m)
 
 double association_radius(Kind kind) {
   switch (kind) {
@@ -133,6 +135,11 @@ void Mission::start(int floor, Vec2 pos, double time) {
   recover_count_ = 0;
   stairs_pause_until_ = 0.0;           // 시뮬레이터가 다시 떠서 시간이 0 으로 돌아와도 서 있지 않게
   paused_ = false;
+  release_claim();
+  retreat_ = false;
+  waiting_ = wait_emitted_ = false;
+  wait_t0_ = -1.0;
+  peer_replan_t_ = -1e9;
   for (auto& [f, fd] : floors_) {
     (void)f;
     fd.done_emitted = false;
@@ -298,8 +305,11 @@ void Mission::absorb(const Input& in) {
 
 Object* Mission::pick_fire() {
   Object* best = nullptr;
+  // 다른 로봇이 맡은 층에서는 계단 앞을 막는 불만 끈다. 나머지는 그 로봇의 일이다
+  const bool theirs = std::find(peer_floors_.begin(), peer_floors_.end(), floor_) != peer_floors_.end();
   for (Object& o : objects_) {
     if (o.kind != Kind::Fire || o.floor != floor_ || o.status != Status::Active || o.stairs) continue;
+    if (theirs && dist(o.pos, front_center()) > cfg_.front_radius + 1.0) continue;
     if (best == nullptr || dist(o.pos, pos_) < dist(best->pos, pos_)) best = &o;
   }
   return best;
@@ -316,9 +326,21 @@ Object* Mission::pick_stair_fire() {
 // --- 걷기 ----------------------------------------------------------------------
 
 bool Mission::go_to(Vec2 goal, double reach) {
-  const GridMap& map = floors_[floor_].map;
+  GridMap& map = floors_[floor_].map;
   std::vector<Vec2> path;
-  if (!plan(map, pos_, goal, plan_, path)) return false;
+  // 같은 층에 있는 다른 로봇은 길을 찾는 동안만 금지 구역으로 넣는다. 목표를 덮는 로봇은 넣지 않고, 넣어서 길이
+  // 없으면 빼고 다시 찾는다 (그때는 가다가 그 로봇 앞에서 기다린다: traffic).
+  std::vector<int> discs;
+  const double cover = cfg_.peer_radius + cfg_.robot_radius + 0.1;
+  for (const Peer& p : peers_) {
+    const Vec2 q{p.x, p.y};
+    if (!same_floor(p) || p.claim_lo != p.claim_hi || dist(q, goal) < cover) continue;
+    discs.push_back(map.add_keepout(q, cfg_.peer_radius));
+  }
+  bool ok = plan(map, pos_, goal, plan_, path);
+  for (int id : discs) map.remove_keepout(id);
+  if (!ok && !discs.empty()) ok = plan(map, pos_, goal, plan_, path);
+  if (!ok) return false;
   FollowParams fp;
   fp.speed = cfg_.walk_speed;
   fp.reach = reach;
@@ -346,6 +368,8 @@ void Mission::enter_floor() {
   std::vector<int> unreachable;
   fd.order = visit_order(fd.map, pos_, end, pts, plan_, &unreachable);
   fd.ordered = true;
+  // 계단으로 올라와 이 층을 수색한다: 계단 앞 구역을 벗어날 때까지 차지는 두되 방향은 내려놓는다
+  claim_dir_ = claim_stop_ = 0;
   emit(EventType::FloorStart, floor_, 0, pos_);
   for (int i : unreachable) {
     fd.vps[i].state = 2;
@@ -372,6 +396,8 @@ void Mission::finish_floor() {
 void Mission::leave_floor() {
   have_goal_ = false;
   if (floor_ < last_target()) {
+    // 위층 계단 앞까지 비어 있어야 올라간다. 아니면 계단 앞에 선 채로 기다린다 (다음 틱에 다시 묻는다)
+    if (!peers_.empty() && !try_claim(floor_, floor_ + 1, +1)) return;
     FollowParams fp;
     fp.waypoints = true;
     fp.speed = cfg_.stair_speed;
@@ -391,6 +417,7 @@ void Mission::leave_floor() {
     emit(EventType::MissionDone, floor_, 0, pos_);
     state_ = State::Done;
     follower_.clear();
+    release_claim();
   }
 }
 
@@ -639,6 +666,28 @@ void Mission::fire_out(Object& fire) {
   have_goal_ = false;
 }
 
+void Mission::note_fire_out(int floor, Vec2 pos, double size) {
+  for (std::size_t i = 0; i < objects_.size(); ++i) {
+    Object& o = objects_[i];
+    if (o.kind != Kind::Fire || o.floor != floor || o.status != Status::Active) continue;
+    if (dist(o.pos, pos) > fire_radius(o.size, size)) continue;
+    o.status = Status::Extinguished;
+    o.reseen = 0;
+    clear_keepout(o);
+    emit(EventType::FireOutByPeer, o.floor, o.id, o.pos);
+    if (o.id != target_) continue;
+    target_ = -1;
+    if (state_ == State::Approach || state_ == State::Extinguish) {
+      if (o.stairs) {
+        begin_stair_look();
+      } else {
+        state_ = State::Search;
+        have_goal_ = false;
+      }
+    }
+  }
+}
+
 void Mission::give_up(Object& fire) {
   fire.status = Status::GaveUp;                          // 접근 금지 구역은 그대로 둔다
   emit(EventType::FireGiveUp, fire.floor, fire.id, fire.pos);
@@ -661,14 +710,19 @@ Command Mission::do_stairs() {
     }
     if (!have_goal_ || replan_) {
       replan_ = false;
-      if (!go_to(a_foot_, kStairFootReach)) {
+      double reach = 0.0;
+      const Vec2 goal = foot_goal(a_foot_, reach);
+      if (!go_to(goal, reach)) {
         fail();
         return {};
       }
       have_goal_ = true;
     }
     const Command cmd = follower_.update(pos_, yaw_);
-    if (follower_.done()) begin_stair_look();
+    if (follower_.done()) {
+      if (retreat_) return {};           // 물러난 자리에서 기다린다
+      begin_stair_look();
+    }
     return cmd;
   }
   if (phase_ == kStairLook) {
@@ -695,6 +749,7 @@ Command Mission::do_stairs() {
   const Command cmd = stairs_command();
   if (follower_.done()) {
     floor_ += 1;
+    if (claim_lo_ > 0) claim_lo_ = claim_hi_ = floor_;       // 지나온 계단과 아래층 계단 앞을 놓는다
     emit(EventType::StairsDone, floor_, 0, pos_);
     enter_floor();
     return {};
@@ -714,13 +769,16 @@ Command Mission::do_return() {
   if (phase_ == kNavFoot) {
     if (!have_goal_ || replan_) {
       replan_ = false;
-      if (!go_to(b_foot_, kStairFootReach)) {
+      double reach = 0.0;
+      const Vec2 goal = foot_goal(b_foot_, reach);
+      if (!go_to(goal, reach)) {
         fail();
         return {};
       }
       have_goal_ = true;
     }
     const Command cmd = follower_.update(pos_, yaw_);
+    if (follower_.done() && retreat_) return {};             // 물러난 자리에서 기다린다
     if (follower_.done()) {
       std::vector<Vec2> route;
       for (int f = floor_; f > 1; --f) {
@@ -740,16 +798,28 @@ Command Mission::do_return() {
     return cmd;
   }
   if (phase_ == kOnStairs) {
+    if (!peers_.empty() && !follower_.done()) {
+      // 한 층씩: 내려갈 계단과 아래층 계단 앞이 비어 있어야 계단에 들어선다. 아니면 계단 입구에서 기다린다
+      const int from = stairs_from_ - follower_.index() / 4;
+      if (follower_.index() % 4 <= 1 && from > 1 && (claim_lo_ == 0 || claim_lo_ > from - 1) &&
+          dist(pos_, b_foot_) < 0.6 && !try_claim(from - 1, from, -1)) {
+        stairs_t0_ = stuck_t0_ = now_;
+        stuck_pos_ = pos_;
+        return {};
+      }
+    }
     const Command cmd = stairs_command();
     const int arrived = follower_.done() ? 1 : std::max(1, stairs_from_ - follower_.index() / 4);
     while (floor_ > arrived) {
       floor_ -= 1;
+      if (claim_lo_ > 0) claim_lo_ = claim_hi_ = floor_;     // 지나온 계단과 위층 계단 앞을 놓는다
       emit(EventType::StairsDone, floor_, 0, pos_);
       stairs_t0_ = now_;
     }
     if (follower_.done()) {
       phase_ = kNavHome;
       have_goal_ = false;
+      if (claim_lo_ > 0) claim_dir_ = 0;                     // 계단은 다 탔다. 계단 앞을 벗어나면 차지도 놓는다
       return {};
     }
     if (now_ - stairs_t0_ > cfg_.stairs_timeout) fail();
@@ -768,6 +838,184 @@ Command Mission::do_return() {
     emit(EventType::MissionDone, floor_, 0, pos_);
     state_ = State::Done;
     follower_.clear();
+    release_claim();
+    return {};
+  }
+  return cmd;
+}
+
+// --- 다른 로봇과 길 나누기 ---------------------------------------------------------
+
+// dir 방향으로 계단을 타면 어느 층에서 계단을 벗어나는가: 올라갈 때는 다음에 수색할 층, 내려갈 때는 1층.
+int Mission::stop_floor(int dir) const {
+  if (dir < 0) return 1;
+  for (int f : plan_floors_) {
+    if (f > floor_) return f;
+  }
+  return floor_ + 1;
+}
+
+// [lo, hi] 층의 계단 구역(lo 층 계단 앞 ~ hi 층 계단 앞)을 dir 방향으로 써도 되는가.
+//   다른 로봇의 차지와 겹치면 안 된다.
+//   계단을 타려는 것이면(dir 가 0 이 아니면), 반대 방향으로 타고 있는 로봇이 지나갈 층들과 내가 지나갈 층들이
+//   겹쳐도 안 된다. 계단 안에서 마주 서면 비켜설 곳이 없다.
+// 아주 오래 기다렸으면 그냥 쓴다: 상대가 쓰러져서 차지를 영영 놓지 못할 때를 위한 것이다.
+bool Mission::claim_free(int lo, int hi, int dir, int* blocker) const {
+  if (wait_t0_ >= 0.0 && now_ - wait_t0_ > cfg_.peer_timeout) return true;
+  const int stop = stop_floor(dir);
+  const int a = dir < 0 ? std::min(stop, lo) : lo;
+  const int b = dir > 0 ? std::max(stop, hi) : hi;
+  for (const Peer& p : peers_) {
+    if (p.claim_lo <= 0) continue;
+    bool clash = p.claim_lo <= hi && p.claim_hi >= lo;
+    if (!clash && dir != 0 && p.claim_dir == -dir) {
+      const int pa = p.claim_dir < 0 ? std::min(p.claim_stop, p.claim_lo) : p.claim_lo;
+      const int pb = p.claim_dir > 0 ? std::max(p.claim_stop, p.claim_hi) : p.claim_hi;
+      clash = pa <= b && pb >= a;
+    }
+    if (clash) {
+      if (blocker != nullptr) *blocker = p.id;
+      return false;
+    }
+  }
+  return true;
+}
+
+bool Mission::try_claim(int lo, int hi, int dir) {
+  int blocker = -1;
+  if (!claim_free(lo, hi, dir, &blocker)) {
+    wait_for(blocker);
+    return false;
+  }
+  claim_lo_ = lo;
+  claim_hi_ = hi;
+  claim_dir_ = dir;
+  claim_stop_ = dir != 0 ? stop_floor(dir) : 0;
+  return true;
+}
+
+void Mission::release_claim() { claim_lo_ = claim_hi_ = claim_dir_ = claim_stop_ = 0; }
+
+// 이번 틱은 다른 로봇을 기다린다. 1초 넘게 이어지면 한 번 알린다.
+void Mission::wait_for(int peer) {
+  waiting_ = true;
+  wait_peer_ = peer;
+  if (wait_t0_ < 0.0) {
+    wait_t0_ = now_;
+    wait_emitted_ = false;
+  }
+  if (!wait_emitted_ && now_ - wait_t0_ > 1.0) {
+    emit(EventType::Yield, floor_, peer, pos_);
+    wait_emitted_ = true;
+  }
+}
+
+// 계단 앞 구역 밖에서 기다릴 곳: 이 층의 살필 자리(1층이면 출발한 자리도) 가운데 구역 밖에 있고 가장 가까운 곳.
+bool Mission::pick_retreat(Vec2& out) const {
+  const Vec2 c = front_center();
+  const double away = cfg_.front_radius + kFrontLeave + 0.3;
+  double best = 1e9;
+  auto consider = [&](Vec2 p) {
+    if (dist(p, c) > away && dist(p, pos_) < best) {
+      best = dist(p, pos_);
+      out = p;
+    }
+  };
+  const auto it = floors_.find(floor_);
+  if (it != floors_.end()) {
+    for (const Viewpoint& v : it->second.vps) consider(v.pos);
+  }
+  if (floor_ == 1) consider(home_);
+  return best < 1e8;
+}
+
+// 계단 입구로 가는 지금, 계단을 어느 쪽으로 탈 것인가. 마지막 층에서도 수색을 마치면 계단 앞으로 가서 위쪽
+// 계단참을 올려다보는데, 그 뒤에 탈 계단은 내려가는 쪽이다.
+int Mission::stairs_dir() const {
+  if (state_ == State::Stairs && floor_ < last_target()) return +1;
+  return cfg_.return_home && floor_ > 1 ? -1 : 0;
+}
+
+// 계단 입구로 가는 길의 목표. 자리를 내주려고 물러나는 중이면 물러날 곳이다.
+Vec2 Mission::foot_goal(Vec2 foot, double& reach) const {
+  reach = retreat_ ? kViewpointReach : kStairFootReach;
+  return retreat_ ? retreat_goal_ : foot;
+}
+
+// 층 안을 걸을 때 매 틱: 계단 앞 구역의 차지를 얻고 놓으며, 가는 길 바로 앞에 다른 로봇이 있으면 선다.
+// 다른 로봇이 없으면(peers 가 비면) 아무것도 바꾸지 않는다.
+Command Mission::traffic(Command cmd) {
+  if (peers_.empty()) return cmd;
+  const double d = dist(pos_, front_center());
+  // 계단을 타러 가는 길이면 구역에 들어설 때 방향까지 얻는다. 그래야 계단 앞에 선 채로 마주 오는 로봇을 막지 않는다
+  const bool to_stairs = (state_ == State::Stairs || state_ == State::Return) && (phase_ == kNavFoot || phase_ == kStairLook);
+  const int want = to_stairs ? stairs_dir() : 0;
+  bool at_front = claim_lo_ == floor_ && claim_hi_ == floor_;
+  if (at_front) {
+    // 둘이 같은 때에 겹치는 차지를 얻었다 (서로의 소식이 한 박자 늦게 올 때만 생긴다): 계단에 들어선 쪽, 그다음 번호가
+    // 작은 쪽이 갖는다. 다른 쪽은 구역이 겹쳤으면 차지를 놓고, 방향만 부딪쳤으면 방향을 내려놓는다
+    for (const Peer& p : peers_) {
+      if (p.claim_lo <= 0 || !(p.claim_lo != p.claim_hi || p.id < cfg_.id)) continue;
+      if (p.claim_lo <= claim_hi_ && p.claim_hi >= claim_lo_) {
+        release_claim();
+        at_front = false;
+        break;
+      }
+      if (claim_dir_ == 0 || p.claim_dir != -claim_dir_) continue;
+      const int a = claim_dir_ < 0 ? std::min(claim_stop_, claim_lo_) : claim_lo_;
+      const int b = claim_dir_ > 0 ? std::max(claim_stop_, claim_hi_) : claim_hi_;
+      const int pa = p.claim_dir < 0 ? std::min(p.claim_stop, p.claim_lo) : p.claim_lo;
+      const int pb = p.claim_dir > 0 ? std::max(p.claim_stop, p.claim_hi) : p.claim_hi;
+      if (pa <= b && pb >= a) claim_dir_ = claim_stop_ = 0;
+    }
+  }
+  if (claim_lo_ == 0) {
+    if (retreat_) {                      // 구역 밖으로 다 물러났다: 다시 계단 쪽으로 가서 구역 어귀에서 기다린다
+      retreat_ = false;
+      replan_ = true;
+    }
+    if (d < cfg_.front_radius + kFrontEnter && !try_claim(floor_, floor_, want)) return {};
+  } else if (at_front) {
+    if (d > cfg_.front_radius + kFrontLeave) {
+      release_claim();
+    } else if (want == 0) {
+      claim_dir_ = claim_stop_ = 0;
+    } else if (claim_dir_ != want) {
+      // 수색하다가, 또는 계단으로 올라와서 구역 안에 있던 것이다. 방향을 얻지 못하면 마주 오는 로봇이 이 구역을
+      // 지나가야 한다는 뜻이니 구역 밖으로 물러난다
+      int blocker = -1;
+      if (claim_free(floor_, floor_, want, &blocker)) {
+        claim_dir_ = want;
+        claim_stop_ = stop_floor(want);
+        if (retreat_) {
+          retreat_ = false;
+          replan_ = true;
+        }
+      } else {
+        wait_for(blocker);
+        if (!retreat_ && pick_retreat(retreat_goal_)) {
+          retreat_ = true;
+          replan_ = true;
+          phase_ = kNavFoot;
+        }
+        if (!retreat_) return {};        // 물러날 곳이 없다: 그 자리에서 기다린다
+      }
+    }
+  }
+  if (std::fabs(cmd.vx) < 0.05 && std::fabs(cmd.vy) < 0.05) return cmd;      // 제자리에서 도는 것은 막지 않는다
+  for (const Peer& p : peers_) {
+    const Vec2 q{p.x, p.y};
+    if (!same_floor(p) || p.claim_lo != p.claim_hi) continue;                // 계단 위에 있는 로봇은 벽 너머다
+    if (follower_.clearance_ahead(pos_, q, cfg_.peer_ahead) > cfg_.peer_block) continue;
+    // 가는 길 바로 앞에 다른 로봇이 있다: 서서 돌아갈 길을 다시 찾는다. 계단 차지가 있는 쪽, 그다음 번호가 작은 쪽이
+    // 먼저 찾고 다른 쪽은 좀 더 기다린다 (둘이 같이 돌아가려다 다시 마주치지 않게)
+    const bool first = (claim_lo_ > 0) != (p.claim_lo > 0) ? claim_lo_ > 0 : cfg_.id < p.id;
+    const double patience = first ? 1.0 : cfg_.peer_patience;
+    wait_for(p.id);
+    if (now_ - wait_t0_ > patience && now_ - peer_replan_t_ > patience) {
+      replan_ = true;
+      peer_replan_t_ = now_;
+    }
     return {};
   }
   return cmd;
@@ -851,6 +1099,8 @@ Output Mission::step(const Input& in) {
   pos_ = {in.x, in.y};
   yaw_ = in.yaw;
   z_ = in.z;
+  peers_.assign(in.peers, in.peers + (in.peers != nullptr ? std::max(in.n_peers, 0) : 0));
+  waiting_ = false;
   Output out;
   const bool active = state_ != State::Idle && state_ != State::Done && state_ != State::Failed;
   if (active && in.up_z < cfg_.fall_up_z) {
@@ -880,10 +1130,19 @@ Output Mission::step(const Input& in) {
     const bool walking = before == state_ && !on_stairs() &&
                          (state_ == State::Search || state_ == State::Approach || state_ == State::Stairs ||
                           state_ == State::Return);
-    if (walking) check_stuck(cmd);
+    if (walking) {
+      cmd = traffic(cmd);
+      check_stuck(cmd);
+    }
     if (state_ == State::Recover && before != State::Recover) cmd = {};
     out.cmd = cmd;
+    if (!waiting_) wait_t0_ = -1.0;
   }
+  out.claim_lo = claim_lo_;
+  out.claim_hi = claim_hi_;
+  out.claim_dir = claim_dir_;
+  out.claim_stop = claim_stop_;
+  out.waiting = waiting_;
   out.state = state_;
   out.floor = floor_;
   out.target = target_;
@@ -894,6 +1153,57 @@ Output Mission::step(const Input& in) {
     for (const Viewpoint& v : it->second.vps) out.viewpoints_done += v.state != 0 ? 1 : 0;
   }
   return out;
+}
+
+// --- 층 나누기 -----------------------------------------------------------------
+
+std::vector<int> assign_floors(const std::vector<int>& floors, int robots, double search_time, double stair_time) {
+  const int n = static_cast<int>(floors.size());
+  std::vector<int> owner(n, 0);
+  if (n == 0 || robots <= 1) return owner;
+  double combos = 1.0;
+  for (int i = 0; i < n; ++i) combos *= robots;
+  if (combos > 2e6) {                    // 너무 많으면 높은 층부터 돌아가며 나눈다
+    std::vector<int> idx(n);
+    for (int i = 0; i < n; ++i) idx[i] = i;
+    std::sort(idx.begin(), idx.end(), [&](int a, int b) { return floors[a] > floors[b]; });
+    for (int k = 0; k < n; ++k) owner[idx[k]] = k % robots;
+    return owner;
+  }
+  std::vector<int> cur(n, 0), best;
+  double best_max = 1e18, best_sum = 1e18;
+  while (true) {
+    double worst = 0.0, sum = 0.0;
+    for (int r = 0; r < robots; ++r) {
+      int count = 0, top = 1;
+      for (int i = 0; i < n; ++i) {
+        if (cur[i] == r) {
+          ++count;
+          top = std::max(top, floors[i]);
+        }
+      }
+      const double t = count == 0 ? 0.0 : count * search_time + 2.0 * (top - 1) * stair_time;
+      worst = std::max(worst, t);
+      sum += t;
+    }
+    if (worst < best_max - 1e-9 || (worst < best_max + 1e-9 && sum < best_sum - 1e-9)) {
+      best_max = worst;
+      best_sum = sum;
+      best = cur;
+    }
+    int k = 0;
+    while (k < n && ++cur[k] == robots) cur[k++] = 0;
+    if (k == n) break;
+  }
+  // 번호를 다시 붙인다: 가장 높은 층이 든 묶음이 0번, 그다음으로 높은 층이 든 묶음이 1번 ...
+  std::vector<int> top(robots, 0), order(robots);
+  for (int i = 0; i < n; ++i) top[best[i]] = std::max(top[best[i]], floors[i]);
+  for (int r = 0; r < robots; ++r) order[r] = r;
+  std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return top[a] > top[b]; });
+  std::vector<int> rename(robots, 0);
+  for (int r = 0; r < robots; ++r) rename[order[r]] = r;
+  for (int i = 0; i < n; ++i) owner[i] = rename[best[i]];
+  return owner;
 }
 
 }  // namespace hotdog

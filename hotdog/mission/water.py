@@ -37,7 +37,8 @@ class WaterJet:
             self.core.add_fire(f.x, f.y, cfg.floor_z(f.floor) + f.dz, HIT_RADIUS * f.scale, HIT_HEIGHT * f.scale,
                                fires.hp[name])
             self.names.append(name)
-        self.pool = WaterPool(m)
+        self.pool = WaterPool(m, scene.water_tag)             # 로봇마다 제 알갱이 도형을 쓴다
+        self.shared = False                                   # 다른 물대포도 같은 불을 끄는가 (로봇이 여러 대일 때)
         self.site = scene.robot.nozzle_site
         self.barrel = int(m.site_bodyid[self.site])           # 포신 자신에게는 맞지 않는다
         self._group = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
@@ -54,6 +55,9 @@ class WaterJet:
         if not spraying and not self.active:
             return []
         m = self.scene.model
+        if self.shared:                 # 다른 로봇이 그동안 깎아 놓은 HP 에서 이어 간다
+            for fire, name in enumerate(self.names):
+                self.core.set_fire_hp(fire, self.fires.hp[name])
         nozzle = data.site_xpos[self.site]
         axis = data.site_xmat[self.site].reshape(3, 3)[:, 0]
         mujoco.mj_objectVelocity(m, data, mujoco.mjtObj.mjOBJ_SITE, self.site, self._vel, 0)

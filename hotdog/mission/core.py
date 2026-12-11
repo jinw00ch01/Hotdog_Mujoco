@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CPP_DIR = ROOT / "cpp"
 BUILD_DIR = ROOT / "build" / "cpp"
 LIB_PATH = BUILD_DIR / "libhotdog_core.so"
-ABI_VERSION = 4
+ABI_VERSION = 5
 
 STATES = ["대기", "수색", "둘러보기", "접근", "소화", "계단", "복귀", "완료", "실패", "빠져나오기"]
 IDLE, SEARCH, SCAN, APPROACH, EXTINGUISH, STAIRS, RETURN, DONE, FAILED, RECOVER = range(10)
@@ -26,20 +26,23 @@ KINDS = ["불", "연기", "사람"]
 ACTIVE, EXTINGUISHED, GAVE_UP = 0, 1, 2
 EVENTS = ["임무 시작", "층 수색 시작", "불 발견", "연기 발견", "사람 발견", "소화 시작", "불 꺼짐", "소화 포기",
           "불이 다시 보임", "살필 곳 건너뜀", "층 수색 끝", "계단 진입", "층 도착", "복귀 시작", "임무 완료",
-          "넘어짐", "묶여서 물러남", "임무 실패", "계단에서 굳어 잠깐 섬", "같은 불로 합침"]
+          "넘어짐", "묶여서 물러남", "임무 실패", "계단에서 굳어 잠깐 섬", "같은 불로 합침", "다른 로봇을 기다림",
+          "다른 로봇이 끔"]
 (EV_START, EV_FLOOR_START, EV_FIRE, EV_SMOKE, EV_PERSON, EV_EXT_START, EV_FIRE_OUT, EV_GIVE_UP, EV_REIGNITE,
  EV_SKIP, EV_FLOOR_DONE, EV_STAIRS_START, EV_STAIRS_DONE, EV_RETURN, EV_DONE, EV_FELL, EV_STUCK, EV_FAILED,
- EV_STAIRS_STALL, EV_MERGED) = range(20)
+ EV_STAIRS_STALL, EV_MERGED, EV_YIELD, EV_OUT_BY_PEER) = range(22)
 
 
 class Config(C.Structure):
-    _fields_ = [("floors", C.c_int32), ("top_floor", C.c_int32), ("return_home", C.c_int32), ("reserved", C.c_int32),
+    _fields_ = [("floors", C.c_int32), ("top_floor", C.c_int32), ("return_home", C.c_int32), ("id", C.c_int32),
                 ("walk_speed", C.c_double), ("stair_speed", C.c_double), ("turn_rate", C.c_double),
                 ("robot_radius", C.c_double), ("standoff", C.c_double), ("fire_margin", C.c_double),
                 ("person_margin", C.c_double), ("scan_angle", C.c_double), ("acquire_time", C.c_double),
                 ("fire_gone_time", C.c_double), ("extinguish_timeout", C.c_double), ("stairs_timeout", C.c_double),
                 ("stuck_time", C.c_double), ("nozzle_height", C.c_double), ("cannon_forward", C.c_double),
-                ("barrel_length", C.c_double), ("water_speed", C.c_double), ("fall_up_z", C.c_double)]
+                ("barrel_length", C.c_double), ("water_speed", C.c_double), ("fall_up_z", C.c_double),
+                ("front_radius", C.c_double), ("peer_ahead", C.c_double), ("peer_block", C.c_double),
+                ("peer_radius", C.c_double), ("peer_patience", C.c_double), ("peer_timeout", C.c_double)]
 
 
 class CDetection(C.Structure):
@@ -56,7 +59,15 @@ class Output(C.Structure):
     _fields_ = [("vx", C.c_double), ("vy", C.c_double), ("wz", C.c_double), ("pan", C.c_double), ("tilt", C.c_double),
                 ("goal_x", C.c_double), ("goal_y", C.c_double), ("spray", C.c_int32), ("state", C.c_int32),
                 ("floor", C.c_int32), ("target", C.c_int32), ("viewpoints_done", C.c_int32),
-                ("viewpoints_total", C.c_int32)]
+                ("viewpoints_total", C.c_int32), ("claim_lo", C.c_int32), ("claim_hi", C.c_int32),
+                ("claim_dir", C.c_int32), ("claim_stop", C.c_int32), ("waiting", C.c_int32), ("reserved", C.c_int32)]
+
+
+class CPeer(C.Structure):
+    """다른 로봇이 알려 온 것: 자리와 계단 차지 (그 로봇의 Output 에서 만든다)."""
+    _fields_ = [("id", C.c_int32), ("claim_lo", C.c_int32), ("claim_hi", C.c_int32), ("claim_dir", C.c_int32),
+                ("claim_stop", C.c_int32), ("reserved", C.c_int32), ("x", C.c_double), ("y", C.c_double),
+                ("z", C.c_double)]
 
 
 class CObject(C.Structure):
@@ -181,7 +192,7 @@ def lib() -> C.CDLL:
     L.hd_sizeof.restype = C.c_int
     for which, struct in enumerate((Config, CDetection, CInput, Output, CObject, CEvent, CViewpoint, WaterConfig,
                                     WaterStats, ScoutConfig, CScoutDetection, CScoutInput, ScoutOutput, CSighting,
-                                    CFloorSummary)):
+                                    CFloorSummary, CPeer)):
         if L.hd_sizeof(which) != C.sizeof(struct):
             raise RuntimeError(f"{struct.__name__} 구조체 크기가 C++ 쪽과 다릅니다.")
     u8 = C.POINTER(C.c_uint8)
@@ -199,6 +210,11 @@ def lib() -> C.CDLL:
     L.hd_mission_set_home.argtypes = [C.c_void_p, C.c_double, C.c_double]
     L.hd_mission_start.argtypes = [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_double]
     L.hd_mission_set_paused.argtypes = [C.c_void_p, C.c_int]
+    L.hd_mission_set_peers.argtypes = [C.c_void_p, C.POINTER(CPeer), C.c_int]
+    L.hd_mission_set_peer_floors.argtypes = [C.c_void_p, C.POINTER(C.c_int32), C.c_int]
+    L.hd_mission_note_fire_out.argtypes = [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_double]
+    L.hd_assign_floors.argtypes = [C.POINTER(C.c_int32), C.c_int, C.c_int, C.c_double, C.c_double,
+                                   C.POINTER(C.c_int32)]
     L.hd_mission_step.argtypes = [C.c_void_p, C.POINTER(CInput), C.POINTER(Output)]
     L.hd_mission_objects.restype = C.c_int
     L.hd_mission_objects.argtypes = [C.c_void_p, C.POINTER(CObject), C.c_int]
@@ -270,6 +286,18 @@ def plan_path(occ: np.ndarray, res: float, x0: float, y0: float, start, goal, ra
     return np.array(buf[:2 * n]).reshape(-1, 2)
 
 
+def assign_floors(floors, robots: int, search_time: float = 0.0, stair_time: float = 0.0) -> list[list[int]]:
+    """수색할 층들을 로봇 robots 대에게 나눈다. 로봇마다 맡을 층의 목록을 돌려준다 (0번이 가장 높은 층을 맡는다).
+
+    가장 늦게 끝나는 로봇이 가장 빨리 끝나도록 나눈다 (cpp/include/hotdog/mission.hpp 의 assign_floors).
+    """
+    floors = sorted({int(f) for f in floors})
+    n = len(floors)
+    owner = (C.c_int32 * max(n, 1))()
+    lib().hd_assign_floors((C.c_int32 * max(n, 1))(*floors), n, int(robots), search_time, stair_time, owner)
+    return [[f for f, o in zip(floors, owner) if o == r] for r in range(robots)]
+
+
 class MissionCore:
     """C++ Mission 하나."""
 
@@ -322,6 +350,20 @@ class MissionCore:
 
     def set_paused(self, paused: bool):
         self.L.hd_mission_set_paused(self.h, int(paused))
+
+    def set_peers(self, peers):
+        """다른 로봇들의 자리와 계단 차지 (CPeer 들). 다음 step 부터 쓴다. 비우면 혼자 하는 임무와 똑같다."""
+        peers = list(peers)
+        self.L.hd_mission_set_peers(self.h, (CPeer * max(len(peers), 1))(*peers), len(peers))
+
+    def set_peer_floors(self, floors):
+        """다른 로봇이 맡은 층들: 그 층을 지나가다 본 불은 계단 앞을 막는 것만 끈다."""
+        floors = [int(f) for f in floors]
+        self.L.hd_mission_set_peer_floors(self.h, (C.c_int32 * max(len(floors), 1))(*floors), len(floors))
+
+    def note_fire_out(self, floor: int, x: float, y: float, size: float):
+        """다른 로봇이 그 자리의 불을 껐다고 알려 왔다."""
+        self.L.hd_mission_note_fire_out(self.h, int(floor), float(x), float(y), float(size))
 
     def step(self, time: float, x: float, y: float, z: float, yaw: float, up_z: float,
              detections: list[Detection] | None = None) -> Output:

@@ -13,8 +13,8 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
-CHASE_BODY_XML = """<body name="chase_cam" mocap="true" pos="0 0 2">
-      <camera name="chase_cam" fovy="{fovy}"/>
+CHASE_BODY_XML = """<body name="{name}" mocap="true" pos="0 0 2">
+      <camera name="{name}" fovy="{fovy}"/>
     </body>"""
 
 

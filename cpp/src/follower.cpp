@@ -32,6 +32,40 @@ double PathFollower::remaining(Vec2 pos) const {
   return std::max(0.0, s_.back() - along_);
 }
 
+double PathFollower::clearance_ahead(Vec2 pos, Vec2 q, double horizon) const {
+  if (done_ || path_.empty()) return 1e9;
+  const int n = static_cast<int>(path_.size());
+  // 지금 자리에서 시작해 앞으로 밟을 점들을 잇는 꺾은선
+  int next = n;
+  if (p_.waypoints) {
+    next = index_;
+  } else {
+    for (int i = 0; i < n; ++i) {
+      if (s_[i] > along_ + 1e-9) {
+        next = i;
+        break;
+      }
+    }
+  }
+  // 뒤에 있는 것은 세지 않는다: 첫 선분에서 q 가 출발점보다 뒤쪽이면 그 선분은 건너뛴다
+  double best = 1e9, left = horizon;
+  Vec2 a = pos;
+  bool first = true;
+  for (int i = next; i < n && left > 0.0; ++i) {
+    const Vec2 ab = path_[i] - a;
+    const double len = norm(ab);
+    if (len > 1e-9) {
+      const double use = std::min(len, left);
+      const double t = ((q.x - a.x) * ab.x + (q.y - a.y) * ab.y) / (len * len);
+      if (!first || t > 0.0) best = std::min(best, dist(q, a + ab * clamp(t, 0.0, use / len)));
+      left -= use;
+      first = false;
+    }
+    a = path_[i];
+  }
+  return best;
+}
+
 Command PathFollower::update(Vec2 pos, double yaw) {
   if (done_ || path_.empty()) return {};
   return p_.waypoints ? update_waypoints(pos, yaw) : update_pursuit(pos, yaw);

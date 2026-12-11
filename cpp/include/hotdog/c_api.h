@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define HD_ABI_VERSION 4
+#define HD_ABI_VERSION 5
 
 typedef struct hd_mission hd_mission;
 
@@ -22,7 +22,7 @@ typedef struct hd_config {
   int32_t floors;
   int32_t top_floor;
   int32_t return_home;
-  int32_t reserved;
+  int32_t id;              /* 로봇이 여러 대일 때 이 로봇의 번호 (작은 쪽이 먼저 간다) */
   double walk_speed;
   double stair_speed;
   double turn_rate;
@@ -41,6 +41,12 @@ typedef struct hd_config {
   double barrel_length;
   double water_speed;
   double fall_up_z;
+  double front_radius;     /* 계단 앞 구역의 반지름 */
+  double peer_ahead;
+  double peer_block;
+  double peer_radius;
+  double peer_patience;
+  double peer_timeout;
 } hd_config;
 
 typedef struct hd_detection {
@@ -66,7 +72,20 @@ typedef struct hd_output {
   int32_t target;
   int32_t viewpoints_done;
   int32_t viewpoints_total;
+  int32_t claim_lo, claim_hi;          /* 이 로봇의 계단 차지 (없으면 0) */
+  int32_t claim_dir, claim_stop;
+  int32_t waiting;                     /* 다른 로봇을 기다리는 중 */
+  int32_t reserved;
 } hd_output;
+
+/* 다른 로봇이 알려 온 것 (그 로봇의 hd_output 과 자세에서 만든다) */
+typedef struct hd_peer {
+  int32_t id;
+  int32_t claim_lo, claim_hi;
+  int32_t claim_dir, claim_stop;
+  int32_t reserved;
+  double x, y, z;
+} hd_peer;
 
 typedef struct hd_object {
   int32_t id, kind, floor, status;     /* status: 0 그대로, 1 꺼짐, 2 포기 */
@@ -160,7 +179,7 @@ typedef struct hd_floor_summary {
 
 HD_API int hd_abi_version(void);
 /* 0 config, 1 detection, 2 input, 3 output, 4 object, 5 event, 6 viewpoint, 7 water_config, 8 water_stats,
-   9 scout_config, 10 scout_detection, 11 scout_input, 12 scout_output, 13 sighting, 14 floor_summary */
+   9 scout_config, 10 scout_detection, 11 scout_input, 12 scout_output, 13 sighting, 14 floor_summary, 15 peer */
 HD_API int hd_sizeof(int which);
 HD_API void hd_default_config(hd_config* cfg);
 
@@ -176,9 +195,15 @@ HD_API void hd_mission_set_stairs(hd_mission* m, const double* xy);
 HD_API void hd_mission_set_stair_zone(hd_mission* m, const double* box);
 /* 수색할 층들. n 이 0 이면 시작한 층부터 top_floor 까지 모두 */
 HD_API void hd_mission_set_targets(hd_mission* m, const int32_t* floors, int n);
+/* 다른 로봇이 맡은 층들: 그 층을 지나가다 본 불은 계단 앞을 막는 것만 끈다 */
+HD_API void hd_mission_set_peer_floors(hd_mission* m, const int32_t* floors, int n);
+/* 다른 로봇이 (floor, x, y) 의 불을 껐다고 알려 왔다 */
+HD_API void hd_mission_note_fire_out(hd_mission* m, int floor, double x, double y, double size);
 HD_API void hd_mission_set_home(hd_mission* m, double x, double y);
 HD_API void hd_mission_start(hd_mission* m, int floor, double x, double y, double time);
 HD_API void hd_mission_set_paused(hd_mission* m, int paused);
+/* 다른 로봇들의 자리와 계단 차지. 다음 hd_mission_step 부터 쓴다 (다시 부를 때까지 그대로). n 이 0 이면 혼자다. */
+HD_API void hd_mission_set_peers(hd_mission* m, const hd_peer* peers, int n);
 HD_API void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out);
 
 HD_API int hd_mission_objects(hd_mission* m, hd_object* out, int max);
@@ -192,6 +217,10 @@ HD_API int hd_mission_clearance(hd_mission* m, int floor, float* out, int n);
 HD_API int hd_plan(int nx, int ny, double res, double x0, double y0, const uint8_t* occ, double radius,
                    double sx, double sy, double gx, double gy, double* xy, int max_points);
 HD_API double hd_aim_tilt(double d, double dz, double water_speed);
+/* 층 n 개를 로봇 robots 대에게 나눈다. owner 에 층마다 맡을 로봇의 번호를 쓴다 (0번이 가장 높은 층을 맡는다).
+   search_time, stair_time 이 0 이하면 기본값을 쓴다. */
+HD_API void hd_assign_floors(const int32_t* floors, int n, int robots, double search_time, double stair_time,
+                             int32_t* owner);
 
 /* 물대포의 물 구슬 (hotdog/water.hpp). 한 걸음은 begin → (세계와의 충돌 검사) → end 순서다. */
 HD_API void hd_water_default_config(hd_water_config* cfg);

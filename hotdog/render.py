@@ -143,13 +143,18 @@ class ChaseVideo:
 
     speed 가 1 이면 실제 속도다. 4 면 모의 시간 4 초가 영상 1 초가 되고(빨리 감기), 헷갈리지 않게 화면 구석에
     "x4" 라고 적는다.
+
+    split 이면 장면의 모든 로봇의 추적 카메라를 가로로 나란히 붙이고 칸마다 로봇 이름을 적는다.
     """
 
     def __init__(self, scene, path: Path | str, width: int = 960, height: int = 540, fps: int = 30,
-                 camera: str | None = None, speed: float = 1.0):
+                 camera: str | None = None, speed: float = 1.0, split: bool = False):
         self.scene, self.fps, self.speed = scene, fps, speed
         self.camera = camera or scene.chase.name
-        self.renderer = FilamentRenderer(scene.model, width, height)
+        self.views = [scene.view(i) for i in range(len(scene.robots))] if split and len(scene.robots) > 1 else []
+        n = max(len(self.views), 1)
+        width = width // n // 2 * 2 * n                      # 칸 폭은 짝수 (x264)
+        self.renderer = FilamentRenderer(scene.model, width // n, height)
         self.proc = subprocess.Popen(
             ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
              "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", str(path)],
@@ -160,8 +165,21 @@ class ChaseVideo:
         if data.time + 1e-9 < self.next_t:
             return
         self.next_t += self.speed / self.fps
-        self.scene.chase.update(data)
-        frame = self.renderer.render(data, self.camera)
+        if self.views:
+            from PIL import Image, ImageDraw
+
+            tiles = []
+            for v in self.views:
+                v.chase.update(data)
+                im = Image.fromarray(self.renderer.render(data, v.chase.name))
+                dr = ImageDraw.Draw(im)
+                dr.rectangle([8, 8, 14 + dr.textlength(v.name) + 6, 26], fill=(0, 0, 0))
+                dr.text((14, 11), v.name, fill=(255, 255, 255))
+                tiles.append(np.asarray(im))
+            frame = np.concatenate(tiles, axis=1)
+        else:
+            self.scene.chase.update(data)
+            frame = self.renderer.render(data, self.camera)
         if abs(self.speed - 1.0) > 1e-6:
             from PIL import Image, ImageDraw
 

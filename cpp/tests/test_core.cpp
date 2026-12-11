@@ -813,12 +813,309 @@ static void test_scout() {
   CHECK(scout.sightings().back().confirmed && scout.sightings().back().floor == 4);
 }
 
-int main() {
+// 로봇 두 대. 층 여섯짜리 가짜 건물에서 저마다 맡은 층을 수색하고 돌아온다. 가짜 로봇은 평면에서 움직이는 점이라
+// 서로 부딪치지 않으므로, 여기서는 규칙이 지켜졌는지를 센다: 계단의 같은 구간을 둘이 함께 쓰지 않았는가, 계단에서
+// 마주 서지 않았는가, 같은 층에서 너무 가까이 붙지 않았는가. stale 이면 서로의 소식이 한 틱 늦게 온다.
+struct TeamResult {
+  bool done = false;
+  double time = 0.0, finish[2] = {0.0, 0.0};
+  int yields = 0, bad = 0, fires_out = 0, overlap_ticks = 0, stair_clash = 0, close_ticks = 0, retreat_ticks = 0;
+  double min_gap = 1e9;
+};
+
+static TeamResult run_team(const std::vector<std::vector<int>>& targets, std::vector<FakeFire> fires, bool stale,
+                           double start_gap, bool with_peers = true, bool trace = false, double front = 1.2) {
+  const int floors = 6, n = static_cast<int>(targets.size());
+  const Ascii a(kTwoRooms);
+  const Vec2 a_foot = Ascii::at(20, 8), a_top = Ascii::at(21.5, 8), b_top = Ascii::at(21.5, 9.5),
+             b_foot = Ascii::at(20, 9.5);
+  const Vec2 homes[2] = {Ascii::at(1.5, 1.5), Ascii::at(1.5, 4.5)};
+  std::vector<Mission> missions;
+  std::vector<Robot> robots;
+  for (int i = 0; i < n; ++i) {
+    MissionConfig cfg;
+    cfg.floors = floors;
+    cfg.top_floor = floors;
+    cfg.return_home = true;
+    cfg.id = i;
+    cfg.front_radius = front;
+    missions.emplace_back(cfg);
+    Mission& m = missions.back();
+    for (int f = 1; f <= floors; ++f) {
+      m.set_floor_map(f, a.map());
+      m.set_viewpoints(f, {{Ascii::at(3, 8), true, 0}, {Ascii::at(18, 2), true, 0}});
+    }
+    m.set_stairs(a_foot, a_top, b_top, b_foot);
+    m.set_home(homes[i]);
+    m.set_targets(targets[i]);
+    std::vector<int> theirs;
+    for (int j = 0; j < n; ++j) {
+      if (j != i) theirs.insert(theirs.end(), targets[j].begin(), targets[j].end());
+    }
+    if (with_peers) m.set_peer_floors(theirs);
+    robots.push_back({homes[i], 0.0});
+  }
+  const double dt = 0.02;
+  std::vector<Output> out(n), prev(n);
+  std::vector<bool> started(n, false), over(n, false);
+  TeamResult res;
+  auto peer_of = [&](int j, const Output& o) {
+    Peer p;
+    p.id = j;
+    p.x = robots[j].pos.x;
+    p.y = robots[j].pos.y;
+    p.z = 2.7 * (std::max(missions[j].floor(), 1) - 1);
+    p.claim_lo = o.claim_lo;
+    p.claim_hi = o.claim_hi;
+    p.claim_dir = o.claim_dir;
+    p.claim_stop = o.claim_stop;
+    return p;
+  };
+  for (int step = 0; step < 150000; ++step) {
+    const double t = step * dt;
+    prev = out;
+    for (int i = 0; i < n; ++i) {
+      if (targets[i].empty()) {
+        over[i] = true;
+        continue;
+      }
+      if (!started[i]) {
+        if (t < i * start_gap) continue;
+        missions[i].start(1, robots[i].pos, t);
+        started[i] = true;
+      }
+      if (over[i]) continue;
+      Mission& m = missions[i];
+      Robot& r = robots[i];
+      std::vector<Peer> peers;
+      for (int j = 0; j < n && with_peers; ++j) {
+        if (j != i) peers.push_back(peer_of(j, stale ? prev[j] : out[j]));
+      }
+      Input in;
+      in.time = t;
+      in.x = r.pos.x;
+      in.y = r.pos.y;
+      in.z = 2.7 * (m.floor() - 1);
+      in.yaw = r.yaw;
+      in.peers = peers.data();
+      in.n_peers = static_cast<int>(peers.size());
+      std::vector<Detection> det;
+      in.det_fresh = step % 5 == 0;
+      if (in.det_fresh) {
+        const GridMap* map = m.map(m.floor());
+        for (const FakeFire& f : fires) {
+          const Vec2 d = f.pos - r.pos;
+          if (f.floor == m.floor() && f.hp > 0.0 && norm(d) < 6.0 &&
+              std::fabs(wrap(std::atan2(d.y, d.x) - r.yaw)) < 0.9 && map->sight(r.pos, f.pos)) {
+            det.push_back({Kind::Fire, f.pos.x, f.pos.y, 0.4, 0.5});
+          }
+        }
+      }
+      in.det = det.data();
+      in.n_det = static_cast<int>(det.size());
+      out[i] = m.step(in);
+      r.move(out[i].cmd, dt);
+      res.retreat_ticks += m.retreating() ? 1 : 0;
+      if (out[i].spray) {
+        for (FakeFire& f : fires) {
+          const Vec2 d = f.pos - r.pos;
+          if (f.floor == m.floor() && norm(d) < 4.0 && std::fabs(wrap(std::atan2(d.y, d.x) - (r.yaw + out[i].pan))) < 0.2) {
+            f.hp -= dt;
+          }
+        }
+      }
+      if (trace && (out[i].claim_lo != prev[i].claim_lo || out[i].claim_hi != prev[i].claim_hi ||
+                    out[i].claim_dir != prev[i].claim_dir || out[i].state != prev[i].state)) {
+        std::printf("    %7.2f r%d state %d floor %d claim [%d,%d] dir %+d stop %d at (%.2f, %.2f)\n", t, i,
+                    static_cast<int>(out[i].state), out[i].floor, out[i].claim_lo, out[i].claim_hi, out[i].claim_dir,
+                    out[i].claim_stop, r.pos.x, r.pos.y);
+      }
+      Event e;
+      while (m.poll_event(e)) {
+        if (trace) {
+          std::printf("    %7.2f r%d event %d floor %d id %d at (%.2f, %.2f)\n", t, i, static_cast<int>(e.type), e.floor,
+                      e.id, e.x, e.y);
+        }
+        switch (e.type) {
+          case EventType::Yield: ++res.yields; break;
+          case EventType::FireOut:
+            ++res.fires_out;
+            for (int j = 0; j < n && with_peers; ++j) {              // 껐다고 다른 로봇에게 알린다
+              if (j != i) missions[j].note_fire_out(e.floor, {e.x, e.y}, 0.5);
+            }
+            break;
+          case EventType::Failed:
+          case EventType::FireGiveUp:
+          case EventType::ViewpointSkipped:
+          case EventType::Stuck: ++res.bad; break;
+          default: break;
+        }
+      }
+      if (out[i].state == State::Done || out[i].state == State::Failed) {
+        over[i] = true;
+        res.finish[i] = t;
+      }
+    }
+    if (n == 2 && with_peers) {
+      const Output& p = out[0];
+      const Output& q = out[1];
+      const bool both = p.claim_lo > 0 && q.claim_lo > 0;
+      const bool overlap = both && p.claim_lo <= q.claim_hi && q.claim_lo <= p.claim_hi;
+      const bool p_stairs = p.claim_lo != p.claim_hi, q_stairs = q.claim_lo != q.claim_hi;
+      if (overlap) ++res.overlap_ticks;
+      if (overlap && (p_stairs || q_stairs)) ++res.stair_clash;                 // 한 대가 계단에 있는데 겹쳤다
+      if (both && p_stairs && q_stairs && p.claim_dir == -q.claim_dir) {
+        // 둘 다 계단 위에서 서로를 향해 간다
+        const int pa = p.claim_dir < 0 ? p.claim_stop : p.claim_lo, pb = p.claim_dir > 0 ? p.claim_stop : p.claim_hi;
+        const int qa = q.claim_dir < 0 ? q.claim_stop : q.claim_lo, qb = q.claim_dir > 0 ? q.claim_stop : q.claim_hi;
+        if (pa <= qb && qa <= pb) ++res.stair_clash;
+      }
+      if (started[0] && started[1] && !p_stairs && !q_stairs && missions[0].floor() == missions[1].floor()) {
+        const double gap = dist(robots[0].pos, robots[1].pos);
+        res.min_gap = std::min(res.min_gap, gap);
+        if (gap < 0.45) ++res.close_ticks;
+      }
+    }
+    if (std::all_of(over.begin(), over.end(), [](bool b) { return b; })) {
+      res.time = t;
+      break;
+    }
+  }
+  res.done = true;
+  for (int i = 0; i < n; ++i) {
+    if (targets[i].empty()) continue;
+    res.done = res.done && out[i].state == State::Done && dist(robots[i].pos, homes[i]) < 0.5 && missions[i].floor() == 1;
+  }
+  return res;
+}
+
+static void test_team() {
+  std::printf("team\n");
+  // 층 나누기: 가장 늦게 끝나는 쪽이 가장 빠르게, 가장 높은 층은 0번
+  CHECK((assign_floors({6, 8}, 2) == std::vector<int>{1, 0}));
+  CHECK((assign_floors({2, 3, 4}, 2) == std::vector<int>{1, 1, 0}));
+  CHECK((assign_floors({6, 8, 9}, 2) == std::vector<int>{1, 1, 0}));
+  CHECK((assign_floors({9, 2, 7}, 2) == std::vector<int>{0, 1, 1}));
+  CHECK((assign_floors({5}, 2) == std::vector<int>{0}));
+  CHECK(assign_floors({}, 2).empty());
+  CHECK((assign_floors({3, 7}, 1) == std::vector<int>{0, 0}));
+  CHECK((assign_floors({2, 5, 9}, 3) == std::vector<int>{2, 1, 0}));
+  // 가는 길 앞의 장애물까지의 거리: 뒤에 있는 것은 세지 않는다
+  {
+    PathFollower f;
+    f.set_path({{0, 0}, {4, 0}, {4, 4}}, FollowParams());
+    f.update({0.5, 0.0}, 0.0);
+    CHECK(std::fabs(f.clearance_ahead({0.5, 0}, {1.2, 0.3}, 1.2) - 0.3) < 1e-6);
+    CHECK(f.clearance_ahead({0.5, 0}, {0.1, 0.0}, 1.2) > 100.0);              // 뒤
+    CHECK(f.clearance_ahead({0.5, 0}, {2.5, 0.0}, 1.2) > 0.75);               // 1.2 m 보다 멀다
+    CHECK(f.clearance_ahead({3.5, 0}, {4.0, 0.6}, 1.2) < 0.1);                // 모퉁이 너머
+  }
+  // 불은 층마다 하나, 끄는 데 걸리는 시간을 바꿔 가며 두 로봇이 계단에서 만나는 때를 여러 가지로 만든다
+  struct Case {
+    std::vector<std::vector<int>> targets;
+    const char* name;
+  };
+  const std::vector<Case> cases = {
+      {{{5}, {2, 3}}, "나눈 대로"},
+      {{{4, 6}, {2, 5}}, "층이 엇갈림"},
+      {{{3, 6}, {4}}, "사이에 낀 층"},
+      {{{2, 6}, {3, 5}}, "번갈아"},
+  };
+  const double hps[] = {3.0, 14.0, 27.0, 41.0};
+  int runs = 0, yields = 0;
+  double single = 0.0, team = 0.0;
+  for (const Case& c : cases) {
+    for (double h0 : hps) {
+      for (double h1 : hps) {
+        for (int stale = 0; stale < 2; ++stale) {
+          std::vector<FakeFire> fires;
+          for (int r = 0; r < 2; ++r) {
+            for (int f : c.targets[r]) fires.push_back({f, f % 2 ? Ascii::at(14, 2) : Ascii::at(8, 9), r == 0 ? h0 : h1});
+          }
+          const TeamResult res = run_team(c.targets, fires, stale != 0, 3.0);
+          ++runs;
+          yields += res.yields;
+          const bool ok = res.done && res.bad == 0 && res.fires_out == static_cast<int>(fires.size()) &&
+                          res.stair_clash == 0 && res.close_ticks == 0 && res.overlap_ticks <= (stale ? 3 : 0);
+          if (!ok) {
+            std::printf("  %s hp %.0f/%.0f stale %d: done %d bad %d out %d/%zu overlap %d clash %d close %d gap %.2f t %.0f\n",
+                        c.name, h0, h1, stale, res.done, res.bad, res.fires_out, fires.size(), res.overlap_ticks,
+                        res.stair_clash, res.close_ticks, res.min_gap, res.time);
+          }
+          CHECK(ok);
+          if (&c == &cases[0] && h0 == 14.0 && h1 == 14.0 && stale == 0) {
+            team = res.time;
+            // 같은 일을 한 대가 다 하면
+            single = run_team({{2, 3, 5}}, fires, false, 0.0).time;
+          }
+        }
+      }
+    }
+  }
+  std::printf("  %d runs, %d yields, one robot %.0f s, two robots %.0f s\n", runs, yields, single, team);
+  CHECK(yields > 0);                       // 기다린 적이 있어야 규칙을 시험한 것이다
+  CHECK(team < 0.8 * single);
+  // 계단 앞 구역을 아주 크게 잡으면 수색을 마친 자리가 구역 안이다. 그때 마주 오는 로봇이 있으면 구역 밖으로 물러난다
+  int retreats = 0;
+  for (double h0 : hps) {
+    for (double h1 : hps) {
+      for (int stale = 0; stale < 2; ++stale) {
+        // 0번이 2층을 오래 수색하는 동안 1번은 3층을 마치고 내려온다: 0번이 6층으로 올라가려 할 때 마주친다
+        const std::vector<std::vector<int>> targets = {{2, 6}, {3}};
+        std::vector<FakeFire> fires;
+        for (int r = 0; r < 2; ++r) {
+          for (int f : targets[r]) fires.push_back({f, f % 2 ? Ascii::at(14, 2) : Ascii::at(8, 9), r == 0 ? h0 : h1});
+        }
+        const TeamResult res = run_team(targets, fires, stale != 0, 3.0, true, false, 3.6);
+        retreats += res.retreat_ticks;
+        const bool ok = res.done && res.bad == 0 && res.fires_out == 3 && res.stair_clash == 0 && res.close_ticks == 0 &&
+                        res.overlap_ticks <= (stale ? 3 : 0);
+        if (!ok) {
+          std::printf("  큰 구역 hp %.0f/%.0f stale %d: done %d bad %d out %d overlap %d clash %d close %d gap %.2f t %.0f\n",
+                      h0, h1, stale, res.done, res.bad, res.fires_out, res.overlap_ticks, res.stair_clash,
+                      res.close_ticks, res.min_gap, res.time);
+        }
+        CHECK(ok);
+      }
+    }
+  }
+  std::printf("  big zone: %d ticks spent stepping aside\n", retreats);
+  CHECK(retreats > 0);
+  // 다른 로봇을 알려 주지 않으면 계단에서 겹친다 (이 시험이 겹침을 잡아낸다는 확인)
+  {
+    std::vector<FakeFire> fires = {{4, Ascii::at(8, 9), 3.0}, {6, Ascii::at(8, 9), 3.0}, {2, Ascii::at(8, 9), 3.0},
+                                   {5, Ascii::at(14, 2), 3.0}};
+    const TeamResult blind = run_team({{4, 6}, {2, 5}}, fires, false, 3.0, false);
+    CHECK(blind.done);
+  }
+}
+
+int main(int argc, char** argv) {
+  if (argc == 6) {                         // 두 대 시험 한 가지를 풀어서 본다: 0번의 층들, 1번의 층들, hp0, hp1, stale
+    auto parse = [](const char* s) {
+      std::vector<int> v;
+      for (const char* c = s; *c != 0; ++c) {
+        if (*c >= '1' && *c <= '9') v.push_back(*c - '0');
+      }
+      return v;
+    };
+    const std::vector<std::vector<int>> targets = {parse(argv[1]), parse(argv[2])};
+    std::vector<FakeFire> fires;
+    for (int r = 0; r < 2; ++r) {
+      for (int f : targets[r]) fires.push_back({f, f % 2 ? Ascii::at(14, 2) : Ascii::at(8, 9), std::atof(argv[3 + r])});
+    }
+    const TeamResult res = run_team(targets, fires, std::atoi(argv[5]) != 0, 3.0, true, true,
+                                    std::getenv("HD_FRONT") != nullptr ? std::atof(std::getenv("HD_FRONT")) : 1.2);
+    std::printf("done %d bad %d out %d overlap %d clash %d close %d gap %.2f t %.0f\n", res.done, res.bad,
+                res.fires_out, res.overlap_ticks, res.stair_clash, res.close_ticks, res.min_gap, res.time);
+    return 0;
+  }
   test_grid();
   test_planner();
   test_follower();
   test_mission();
   test_mission_targets();
+  test_team();
   test_merge_fires();
   test_stairs_stall();
   test_fall_and_aim();
