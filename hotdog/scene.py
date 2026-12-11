@@ -12,6 +12,7 @@ from .robot.go2 import Go2, go2_spec
 from .robot.x2 import Drone, x2_spec
 from .sensors.chase_camera import CHASE_BODY_XML, ChaseCamera
 from .world.building import BuildingConfig, building_xml
+from .world.crowd import Crowd
 from .world.hazards import (HAZARD_ASSETS, HAZARD_ASSETS_CLASSIC, Scenario, default_scenario, hazards_xml,
                             random_scenario)
 from .world.interior import interior_xml
@@ -94,6 +95,7 @@ class Scene:
     robots: list[Go2] = field(default_factory=list)            # 모든 로봇 (robots[0] 은 한 대일 때의 robot)
     chases: list[ChaseCamera] = field(default_factory=list)    # 로봇마다의 추적 카메라
     index: int = 0                        # 이 장면이 가리키는 로봇의 번호
+    crowd: Crowd | None = None            # 움직이는 사람들 (없는 시나리오면 None)
 
     def __post_init__(self):
         if not self.robots:
@@ -109,6 +111,12 @@ class Scene:
     @property
     def water_tag(self) -> str:
         return water_tag(self.index)
+
+    def step(self):
+        """물리 스텝 하나. 움직이는 사람이 있으면 그 전에 사람들을 움직인다 (mj_step 대신 이것을 부른다)."""
+        if self.crowd is not None:
+            self.crowd.update(self.data)
+        mujoco.mj_step(self.model, self.data)
 
     def view(self, index: int) -> "Scene":
         """index 번 로봇을 가리키는 장면 (model · data 는 같은 것)."""
@@ -129,6 +137,8 @@ class Scene:
             mujoco.mj_forward(self.model, self.data)
         for chase in self.chases:
             chase.reset(self.data)
+        if self.crowd is not None:
+            self.crowd.reset(self.data)
 
     def place(self, spawn: Spawn | str):
         """가리키는 로봇 한 대만 spawn 으로 옮긴다 (다른 로봇과 드론, 시간은 그대로)."""
@@ -143,7 +153,7 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | Non
                hazards: bool = True, spawn: Spawn | str = "entrance",
                props: list[Prop] | None = None, classic: bool = False,
                lamp_shadows: bool = True, lidar_markers: int = 0, water_drops: int = 0,
-               seed: int | None = None, drone: bool = True, robots: int = 1) -> Scene:
+               seed: int | None = None, drone: bool = True, robots: int = 1, movers: bool = True) -> Scene:
     """props=None 이면 기본 가구 배치, [] 이면 빈 건물.
 
     scenario: 화재 시나리오. None 이면 2~3개 층에 무작위로 불을 낸다 (random_scenario. seed 가 같으면 같은 시나리오,
@@ -157,6 +167,8 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | Non
     drone: 정찰 드론(Skydio X2)을 출입구 앞 이착륙장에 둔다. 제어기를 돌리지 않으면 그 자리에 앉아 있다.
     robots: Go2 의 수 (1 또는 2). 둘째(Hotdog2)는 출입구 앞에서 첫 대의 동쪽 옆에 선다. scene.robot 은 첫 대이고,
             둘째를 다루려면 scene.view(1) 을 쓴다. 한 대일 때의 장면은 이 인자가 생기기 전과 똑같다.
+    movers: 무작위 시나리오에 움직이는 사람(돌아다니는 사람, 대피하는 사람, 옥상의 사람)도 둔다. 끄면 불과 제자리
+            사람만 있는 9단계까지의 시나리오다 (불과 제자리 사람은 켜든 끄든 같다).
     """
     if not 1 <= robots <= len(ROBOT_PREFIXES):
         raise ValueError(f"로봇은 1 ~ {len(ROBOT_PREFIXES)} 대까지입니다")
@@ -164,7 +176,7 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | Non
     if not hazards:
         scenario = Scenario()
     elif scenario is None:
-        scenario = random_scenario(cfg, seed)
+        scenario = random_scenario(cfg, seed, movers=movers)
     elif isinstance(scenario, str):
         if scenario != "all":
             raise ValueError(f"모르는 시나리오: {scenario}")
@@ -194,6 +206,8 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | Non
     scene = Scene(model, data, team[0], cfg, scenario, chases[0], Drone(model, DRONE_PREFIX) if drone else None,
                   team, chases)
     scene.reset(spawn)
+    if any(p.moving for p in scenario.people):
+        scene.crowd = Crowd(model, data, cfg, scenario, team)
     return scene
 
 

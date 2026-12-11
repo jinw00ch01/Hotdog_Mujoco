@@ -16,8 +16,9 @@ import numpy as np
 from ..control.route import stair_points
 from ..control.walk import WalkController
 from ..nav.gridmap import FloorGrid, build_grids
+from ..perception.people import PeopleTracker
 from ..perception.truth import TruthDetector
-from ..scene import Scene, home_spawn
+from ..scene import ROBOT_NAMES, Scene, home_spawn
 from ..world.firefield import FireField
 from ..world.hazards import HazardAnimator
 from . import core
@@ -27,6 +28,12 @@ from .water import WATER_SPEED, WaterJet
 TICK = 0.02              # 임무 상태기계와 보행 정책의 주기 (s)
 DETECT_DT = 0.2          # 인식 주기 (s)
 TRACK_DT = 0.25          # 지나간 길을 적어 두는 주기 (s)
+PEOPLE_DT = 0.1          # 둘레의 사람을 보는 주기 (s)
+# 계단 한 구간은 사람과 같이 쓰지 않는다 (좁아서 비켜 갈 수 없다). 로봇이 계단 앞에 오면 사람은 그 계단에 새로 들어서지
+# 않으므로 (world/crowd.py), 이미 들어선 사람이 다 빠져나올 시간만큼 계단 앞 어귀에서 머문다. 사람이 한 구간을
+# 내려오는 데 7.7초 (7.7 m, 1.0 m/s), 올라오는 데 13.6초 (11.6 m, 0.85 m/s) 걸린다.
+STAIR_HOLD_UP = 9.5      # 올라가려는 로봇이 머무는 시간 (s): 그 구간을 내려오는 사람을 기다린다
+STAIR_HOLD_DOWN = 15.5   # 내려가려는 로봇이 머무는 시간 (s): 그 구간을 올라오는 사람을 기다린다
 
 
 def yaw_of(quat) -> float:
@@ -66,6 +73,8 @@ class MissionRunner:
         self.ctl = controller or WalkController(scene.robot)
         self.animator = animator or HazardAnimator(m, scene.scenario)
         self.fires = fires or FireField(scene.scenario, self.animator)
+        if scene.crowd is not None:      # 대피하는 사람은 계단참의 불이 꺼졌는지 보고 길을 정한다
+            scene.crowd.burning = self.fires.burning
         if detector == "camera":
             from ..perception.camera import CameraDetector      # Filament 를 쓰므로 필요할 때만 불러온다
             self.detector = CameraDetector(scene)
@@ -86,6 +95,10 @@ class MissionRunner:
         config.water_speed = WATER_SPEED
         if walk_speed:
             config.walk_speed = walk_speed
+        # 걸어 다니는 사람이 있으면 둘레의 사람을 따라가며 보고, 계단에 들어서기 전에 계단 앞 어귀에서 머문다
+        self.people = PeopleTracker(scene) if scene.crowd is not None else None
+        if self.people is not None:
+            config.stair_hold_up, config.stair_hold_down = STAIR_HOLD_UP, STAIR_HOLD_DOWN
         self.core = (brain or core.MissionCore)(config)
         mujoco.mj_forward(m, d)
         self.grids: dict[int, FloorGrid] = build_grids(m, d, cfg)
@@ -105,9 +118,10 @@ class MissionRunner:
         self.out = core.Output()
         self.events: list[core.Event] = []
         self.track = Track()
-        self.next_tick = self.next_detect = self.next_track = 0.0
+        self.next_tick = self.next_detect = self.next_track = self.next_people = 0.0
         self.pan = self.tilt = 0.0
         self.waited = 0.0                                    # 다른 로봇을 기다린 시간 (s)
+        self.waited_people = 0.0                             # 사람이 지나가기를 기다린 시간 (s)
         self.end_time: float | None = None                   # 임무를 마친 때
         self.douse_log: list[tuple[float, int, int]] = []    # 끈 불마다 (걸린 시간, 그동안 쏜 구슬, 맞은 구슬)
         self._douse0 = None                                  # 소화를 시작한 때의 (시각, 쏜 구슬, 맞은 구슬)
@@ -152,7 +166,9 @@ class MissionRunner:
         x, y, _, _ = self.pose()
         self.core.start(self.true_floor(), x, y, d.time)
         self.started = True
-        self.next_tick = self.next_detect = self.next_track = d.time
+        self.next_tick = self.next_detect = self.next_track = self.next_people = d.time
+        if self.people is not None:
+            self.people.reset()
         self._drain_events()
 
     def set_paused(self, paused: bool):
@@ -170,9 +186,12 @@ class MissionRunner:
                 where = f"({e.x:5.1f}, {e.y:5.1f})"
                 extra = f" #{e.id}" if e.type in (core.EV_FIRE, core.EV_SMOKE, core.EV_PERSON, core.EV_EXT_START,
                                                    core.EV_FIRE_OUT, core.EV_GIVE_UP, core.EV_REIGNITE,
-                                                   core.EV_MERGED, core.EV_OUT_BY_PEER) else ""
+                                                   core.EV_MERGED, core.EV_OUT_BY_PEER, core.EV_FIRE_DEFERRED) else ""
                 if e.type == core.EV_YIELD and self.team is not None:
                     extra = f" ({self.team.runners[e.id].tag.strip()})"
+                if e.type == core.EV_PERSON_WAIT:
+                    people = self.scene.scenario.people
+                    extra = f" ({people[e.id - 1].name})" if 0 < e.id <= len(people) else " (계단 앞)"
                 print(f"[{e.time:7.1f} s] {self.tag}{e.floor:2d}층  {e.text}{extra}  {where}", flush=True)
 
     def tick(self):
@@ -189,6 +208,11 @@ class MissionRunner:
         if self.team is not None:
             self.core.set_peers(self.team.peers_of(self))
             self.waited += TICK if self.out.waiting else 0.0
+        if self.people is not None:
+            if d.time >= self.next_people - 1e-9:
+                self.next_people = d.time + PEOPLE_DT
+                self.core.set_people(self.people.update(d))
+            self.waited_people += TICK if self.out.waiting_person else 0.0
         self.out = self.core.step(d.time, x, y, z, yaw, float(d.xmat[self.base][8]), dets)
         o = self.out
         self.ctl.command[:] = (o.vx, o.vy, o.wz)
@@ -239,7 +263,7 @@ class MissionRunner:
     def step(self):
         """물리 스텝 하나 (필요하면 그 전에 제어 틱)."""
         self.control()
-        mujoco.mj_step(self.scene.model, self.scene.data)
+        self.scene.step()
 
     def close(self):
         """감지기의 렌더러를 놓아 주고, 날고 있던 물을 치운다."""
@@ -255,6 +279,8 @@ class MissionRunner:
         return {
             "state": core.STATES[self.state], "floor": self.floor, "targets": list(self.targets),
             "end_time": self.end_time, "waited": float(self.waited), "yields": count(core.EV_YIELD),
+            "waited_people": float(self.waited_people), "person_waits": count(core.EV_PERSON_WAIT),
+            "fires_deferred": count(core.EV_FIRE_DEFERRED),
             "detector": type(self.detector).__name__, "detector_frames": int(getattr(self.detector, "frames", 0)),
             "viewpoints_skipped": count(core.EV_SKIP), "stuck": count(core.EV_STUCK),
             "stairs_stalls": count(core.EV_STAIRS_STALL),
@@ -271,6 +297,7 @@ class MissionRunner:
         out = evaluate(self.scene, self.fires, self.targets, self.targets[-1], self.core.objects())
         out.update(self.stats())
         out.update(douse_stats(self.douse_log))
+        out["crowd"] = crowd_stats(self.scene)
         return out
 
 
@@ -304,10 +331,17 @@ def evaluate(scene: Scene, field_: FireField, targets, last: int, objs) -> dict:
     stair_fires = {f.name for f in sc.fires if f.stairs}
     seen = lambda floor, stairs: (floor <= last) if stairs else (floor in targets)
     fires = [o for o in objs if o.kind == core.FIRE]
-    people = [o for o in objs if o.kind == core.PERSON]
     smokes = [o for o in objs if o.kind == core.SMOKE]
+    # 사람: 추적 번호가 붙은 것은 번호로 누구인지 안다 (걸어 다니는 사람은 본 자리가 처음 자리와 다르다).
+    # 찾아야 하는 사람은 수색한 층에서 제자리에 있는 사람이다 (쓰러졌거나 서 있는 사람). 걸어 다니는 사람은 스스로
+    # 대피하므로 찾아야 할 사람으로 세지 않고, 본 사람 수만 따로 적는다.
+    tracked = {o.track for o in objs if o.kind == core.PERSON and 0 < o.track <= len(sc.people)}
+    people = [o for o in objs if o.kind == core.PERSON and not 0 < o.track <= len(sc.people)]
+    still = [p for i, p in enumerate(sc.people) if not p.moving and i + 1 not in tracked]
+    still_tracked = [sc.people[t - 1] for t in tracked if not sc.people[t - 1].moving]
+    movers = [p for p in sc.people if p.moving]
     true_fires = [f for f in sc.fires if seen(f.floor, f.stairs)]
-    true_people = [p for p in sc.people if seen(p.floor, False)]
+    true_people = [p for p in still if seen(p.floor, False)]
     # 계단참의 연기는 그 불과 함께 사라지는 것이라 따로 세지 않는다 (불을 먼저 보고 바로 끄면 볼 틈이 없다)
     true_smokes = [s for s in sc.smokes if s.fire not in stair_fires and seen(s.floor, False)]
     fires_found, _, fire_err = match(true_fires, fires, 1.5)
@@ -315,7 +349,13 @@ def evaluate(scene: Scene, field_: FireField, targets, last: int, objs) -> dict:
     smokes_found, _, _ = match(true_smokes, smokes, 3.0)
     # 헛것이나 두 번 센 것은 건물 전체의 참값과 견준다: 지나가는 층에서 본 진짜 사람은 헛것이 아니다
     _, fires_extra, _ = match(sc.fires, fires, 1.5)
-    people_real, people_extra, _ = match(sc.people, people, 1.5)
+    people_real, people_extra, _ = match(still, people, 1.5)
+    found_tracked = sum(1 for p in still_tracked if seen(p.floor, False))
+    for o in objs:                         # 제자리에 있는 사람의 위치 오차 (번호로 짝지은 것)
+        if o.kind == core.PERSON and o.track in tracked and not sc.people[o.track - 1].moving:
+            p = sc.people[o.track - 1]
+            if seen(p.floor, False):
+                person_err.append(math.hypot(p.x - o.x, p.y - o.y))
     _, smokes_extra, _ = match(sc.smokes, smokes, 3.0)
     out_true = [f for f in true_fires if not field_.burning(f.name)]
     believed_out = [o for o in fires if o.status == core.EXTINGUISHED]
@@ -338,12 +378,28 @@ def evaluate(scene: Scene, field_: FireField, targets, last: int, objs) -> dict:
         "fires_out": len(out_true),
         "fires_believed_out": len(believed_out), "fires_wrongly_believed_out": wrong,
         "fires_gave_up": sum(1 for o in fires if o.status == core.GAVE_UP),
-        "people_total": len(true_people), "people_found": people_found, "people_extra": people_extra,
-        "people_passing": people_real - people_found,       # 수색하지 않은 층을 지나가다 본 사람
+        "people_total": len(true_people) + found_tracked, "people_found": people_found + found_tracked,
+        "people_extra": people_extra,
+        # 수색하지 않은 층을 지나가다 본, 제자리에 있는 사람
+        "people_passing": people_real - people_found + len(still_tracked) - found_tracked,
+        # 걸어 다니는 사람 (돌아다니는 사람, 대피하는 사람, 옥상의 사람) 가운데 로봇이 본 사람
+        "movers_total": len(movers), "movers_seen": sum(1 for t in tracked if sc.people[t - 1].moving),
         "smokes_total": len(true_smokes), "smokes_found": smokes_found, "smokes_extra": smokes_extra,
         "fire_position_error": float(np.mean(fire_err)) if fire_err else 0.0,
         "person_position_error": float(np.mean(person_err)) if person_err else 0.0,
     }
+
+
+def crowd_stats(scene: Scene) -> dict | None:
+    """걸어 다니는 사람들의 결과: 대피한 사람 수, 로봇과 닿은 횟수, 가장 가까웠던 거리. 그런 사람이 없는 장면이면 None."""
+    if scene.crowd is None:
+        return None
+    out = scene.crowd.summary()
+    if out["closest_at"] is not None:              # (때, 로봇 번호, 사람 이름) → 로봇 이름으로
+        t, robot, person = out["closest_at"]
+        out["closest_at"] = (t, ROBOT_NAMES[robot], person)
+    out["contact_log"] = [(t, ROBOT_NAMES[r], p) for t, r, p in out["contact_log"]]
+    return out
 
 
 def douse_stats(log) -> dict:

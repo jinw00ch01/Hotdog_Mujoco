@@ -60,6 +60,7 @@ struct ScoutDetection {
   double size = 0.0;
   int floor = 0;                       // 인식 쪽이 높이로 정한 층 (옥상은 floors + 1, 모르면 0)
   bool outside = false;                // 건물 밖에 있는 것 (창밖으로 새는 연기)
+  int track = 0;                       // 사람: 같은 사람이면 같은 번호 (모르면 0)
 };
 
 struct Sighting {
@@ -71,6 +72,7 @@ struct Sighting {
   int frames = 0;                      // 보인 횟수
   bool confirmed = false;
   double first_seen = 0.0, last_seen = 0.0;
+  int track = 0;                       // 사람: 추적 번호 (없으면 0). 번호가 있는 사람의 자리와 층은 마지막으로 본 곳이다
   std::map<int, int> floor_frames;     // 창밖 연기: 층마다 그 층으로 보인 횟수 (안에서만 쓴다)
 };
 

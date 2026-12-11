@@ -6,3 +6,5 @@ float64 home_x              # 임무를 마치고 돌아올 곳
 float64 home_y
 float64[4] stair_zone       # 계단실이 차지하는 네모의 x0, y0, x1, y1 (모두 0 이면 없음). 이 안의 불은 계단 앞에서 끈다
 int32[] target_floors       # 수색할 층 (비면 모든 층). 나머지 층은 계단만 지나간다
+float64 stair_hold_up       # 걸어 다니는 사람이 있을 때: 계단을 오르기 전에 계단 앞 어귀에서 머무는 시간 (s). 없으면 0
+float64 stair_hold_down     # 내려가기 전에 머무는 시간 (s)

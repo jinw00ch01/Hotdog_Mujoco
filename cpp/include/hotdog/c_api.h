@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define HD_ABI_VERSION 5
+#define HD_ABI_VERSION 6
 
 typedef struct hd_mission hd_mission;
 
@@ -47,12 +47,25 @@ typedef struct hd_config {
   double peer_radius;
   double peer_patience;
   double peer_timeout;
+  double person_radius;    /* 움직이는 사람 */
+  double person_still_radius;
+  double person_ahead;
+  double person_block;
+  double person_still_block;
+  double person_lead;
+  double person_timeout;
+  double stair_hold_up;    /* 계단 앞 어귀에서 머무는 시간 (0 이면 머물지 않는다) */
+  double stair_hold_down;
+  double stair_clear;
+  double stair_gap;
 } hd_config;
 
 typedef struct hd_detection {
   int32_t kind;            /* 0 불, 1 연기, 2 사람 */
-  int32_t reserved;
+  int32_t track;           /* 사람: 같은 사람이면 같은 번호 (모르면 0) */
   double x, y, z, size;
+  int32_t upright;         /* 사람: 서 있거나 걷는 사람이면 1, 쓰러진 사람이면 0 */
+  int32_t reserved;
 } hd_detection;
 
 typedef struct hd_input {
@@ -75,7 +88,7 @@ typedef struct hd_output {
   int32_t claim_lo, claim_hi;          /* 이 로봇의 계단 차지 (없으면 0) */
   int32_t claim_dir, claim_stop;
   int32_t waiting;                     /* 다른 로봇을 기다리는 중 */
-  int32_t reserved;
+  int32_t waiting_person;              /* 사람이 지나가기를 기다리는 중 */
 } hd_output;
 
 /* 다른 로봇이 알려 온 것 (그 로봇의 hd_output 과 자세에서 만든다) */
@@ -87,9 +100,18 @@ typedef struct hd_peer {
   double x, y, z;
 } hd_peer;
 
+/* 지금 보이는 사람 (서 있거나 걷는 사람) */
+typedef struct hd_mover {
+  int32_t id;                          /* 추적 번호 (hd_detection 의 track 과 같은 번호) */
+  int32_t reserved;
+  double x, y, z;                      /* 발 자리 */
+  double vx, vy;
+} hd_mover;
+
 typedef struct hd_object {
   int32_t id, kind, floor, status;     /* status: 0 그대로, 1 꺼짐, 2 포기 */
   double x, y, z, size, first_seen, last_seen;
+  int32_t track, moving;               /* 사람: 추적 번호, 걸어 다니는 것을 보았는가 */
 } hd_object;
 
 typedef struct hd_event {
@@ -151,7 +173,7 @@ typedef struct hd_scout_detection {
   int32_t kind;            /* 0 불, 1 연기, 2 사람 */
   int32_t floor;           /* 인식 쪽이 높이로 정한 층 (옥상은 floors + 1, 모르면 0) */
   int32_t outside;         /* 건물 밖에 있는 것 (창밖으로 새는 연기) */
-  int32_t reserved;
+  int32_t track;           /* 사람: 같은 사람이면 같은 번호 (모르면 0) */
   double x, y, z, size;
 } hd_scout_detection;
 
@@ -171,6 +193,7 @@ typedef struct hd_scout_output {
 typedef struct hd_sighting {
   int32_t id, kind, floor, outside, frames, confirmed;
   double x, y, z, size, first_seen, last_seen;
+  int32_t track, reserved;             /* 사람: 추적 번호 (없으면 0) */
 } hd_sighting;
 
 typedef struct hd_floor_summary {
@@ -179,7 +202,8 @@ typedef struct hd_floor_summary {
 
 HD_API int hd_abi_version(void);
 /* 0 config, 1 detection, 2 input, 3 output, 4 object, 5 event, 6 viewpoint, 7 water_config, 8 water_stats,
-   9 scout_config, 10 scout_detection, 11 scout_input, 12 scout_output, 13 sighting, 14 floor_summary, 15 peer */
+   9 scout_config, 10 scout_detection, 11 scout_input, 12 scout_output, 13 sighting, 14 floor_summary, 15 peer,
+   16 mover */
 HD_API int hd_sizeof(int which);
 HD_API void hd_default_config(hd_config* cfg);
 
@@ -204,6 +228,9 @@ HD_API void hd_mission_start(hd_mission* m, int floor, double x, double y, doubl
 HD_API void hd_mission_set_paused(hd_mission* m, int paused);
 /* 다른 로봇들의 자리와 계단 차지. 다음 hd_mission_step 부터 쓴다 (다시 부를 때까지 그대로). n 이 0 이면 혼자다. */
 HD_API void hd_mission_set_peers(hd_mission* m, const hd_peer* peers, int n);
+/* 지금 보이는 사람들. 다음에 다시 부를 때까지 step 마다 이 목록을 쓴다 (비우려면 n = 0).
+   한 번도 부르지 않으면 사람 추적기가 없는 것으로 보고, 서 있는 사람도 지도에 접근 금지 구역으로 둔다. */
+HD_API void hd_mission_set_people(hd_mission* m, const hd_mover* people, int n);
 HD_API void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out);
 
 HD_API int hd_mission_objects(hd_mission* m, hd_object* out, int max);

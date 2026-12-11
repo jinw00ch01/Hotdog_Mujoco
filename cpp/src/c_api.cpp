@@ -12,6 +12,8 @@ using namespace hotdog;
 struct hd_mission {
   Mission mission;
   std::vector<Peer> peers;
+  std::vector<Mover> movers;
+  bool tracking = false;               // hd_mission_set_people 이 한 번이라도 불렸다
   explicit hd_mission(const MissionConfig& cfg) : mission(cfg) {}
 };
 
@@ -58,6 +60,17 @@ MissionConfig to_config(const hd_config& c) {
   m.peer_radius = c.peer_radius;
   m.peer_patience = c.peer_patience;
   m.peer_timeout = c.peer_timeout;
+  m.person_radius = c.person_radius;
+  m.person_still_radius = c.person_still_radius;
+  m.person_ahead = c.person_ahead;
+  m.person_block = c.person_block;
+  m.person_still_block = c.person_still_block;
+  m.person_lead = c.person_lead;
+  m.person_timeout = c.person_timeout;
+  m.stair_hold_up = c.stair_hold_up;
+  m.stair_hold_down = c.stair_hold_down;
+  m.stair_clear = c.stair_clear;
+  m.stair_gap = c.stair_gap;
   return m;
 }
 
@@ -85,6 +98,7 @@ int hd_sizeof(int which) {
     case 13: return sizeof(hd_sighting);
     case 14: return sizeof(hd_floor_summary);
     case 15: return sizeof(hd_peer);
+    case 16: return sizeof(hd_mover);
     default: return 0;
   }
 }
@@ -119,6 +133,17 @@ void hd_default_config(hd_config* c) {
   c->peer_radius = m.peer_radius;
   c->peer_patience = m.peer_patience;
   c->peer_timeout = m.peer_timeout;
+  c->person_radius = m.person_radius;
+  c->person_still_radius = m.person_still_radius;
+  c->person_ahead = m.person_ahead;
+  c->person_block = m.person_block;
+  c->person_still_block = m.person_still_block;
+  c->person_lead = m.person_lead;
+  c->person_timeout = m.person_timeout;
+  c->stair_hold_up = m.stair_hold_up;
+  c->stair_hold_down = m.stair_hold_down;
+  c->stair_clear = m.stair_clear;
+  c->stair_gap = m.stair_gap;
 }
 
 hd_mission* hd_mission_create(const hd_config* cfg) { return new hd_mission(to_config(*cfg)); }
@@ -181,6 +206,22 @@ void hd_mission_set_peers(hd_mission* m, const hd_peer* peers, int n) {
   }
 }
 
+void hd_mission_set_people(hd_mission* m, const hd_mover* people, int n) {
+  m->tracking = true;
+  m->movers.clear();
+  for (int i = 0; i < n; ++i) {
+    const hd_mover& p = people[i];
+    Mover q;
+    q.id = p.id;
+    q.x = p.x;
+    q.y = p.y;
+    q.z = p.z;
+    q.vx = p.vx;
+    q.vy = p.vy;
+    m->movers.push_back(q);
+  }
+}
+
 void hd_assign_floors(const int32_t* floors, int n, int robots, double search_time, double stair_time,
                       int32_t* owner) {
   const std::vector<int> f(floors, floors + n);
@@ -197,7 +238,7 @@ void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out) {
   std::vector<Detection> det;
   for (int i = 0; i < in->n_det; ++i) {
     const hd_detection& d = in->det[i];
-    det.push_back({static_cast<Kind>(d.kind), d.x, d.y, d.z, d.size});
+    det.push_back({static_cast<Kind>(d.kind), d.x, d.y, d.z, d.size, d.track, d.upright != 0});
   }
   Input input;
   input.time = in->time;
@@ -211,6 +252,9 @@ void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out) {
   input.det_fresh = in->det_fresh != 0;
   input.peers = m->peers.data();
   input.n_peers = static_cast<int>(m->peers.size());
+  input.movers = m->movers.data();
+  input.n_movers = static_cast<int>(m->movers.size());
+  input.tracking = m->tracking;
   const Output o = m->mission.step(input);
   out->vx = o.cmd.vx;
   out->vy = o.cmd.vy;
@@ -230,7 +274,7 @@ void hd_mission_step(hd_mission* m, const hd_input* in, hd_output* out) {
   out->claim_dir = o.claim_dir;
   out->claim_stop = o.claim_stop;
   out->waiting = o.waiting ? 1 : 0;
-  out->reserved = 0;
+  out->waiting_person = o.waiting_person ? 1 : 0;
 }
 
 int hd_mission_objects(hd_mission* m, hd_object* out, int max) {
@@ -239,7 +283,7 @@ int hd_mission_objects(hd_mission* m, hd_object* out, int max) {
   for (int i = 0; i < n; ++i) {
     const Object& o = objs[i];
     out[i] = {o.id, static_cast<int>(o.kind), o.floor, static_cast<int>(o.status),
-              o.pos.x, o.pos.y, o.z, o.size, o.first_seen, o.last_seen};
+              o.pos.x, o.pos.y, o.z, o.size, o.first_seen, o.last_seen, o.track, o.moving ? 1 : 0};
   }
   return static_cast<int>(objs.size());
 }
@@ -461,6 +505,7 @@ void hd_scout_step(hd_scout* s, const hd_scout_input* in, hd_scout_output* out) 
     sd.x = d.x, sd.y = d.y, sd.z = d.z, sd.size = d.size;
     sd.floor = d.floor;
     sd.outside = d.outside != 0;
+    sd.track = d.track;
     s->det.push_back(sd);
   }
   ScoutInput si;
@@ -484,7 +529,7 @@ int hd_scout_sightings(hd_scout* s, hd_sighting* out, int max) {
   for (int i = 0; i < n; ++i) {
     const Sighting& g = all[static_cast<std::size_t>(i)];
     out[i] = {g.id, static_cast<int32_t>(g.kind), g.floor, g.outside ? 1 : 0, g.frames, g.confirmed ? 1 : 0,
-              g.x, g.y, g.z, g.size, g.first_seen, g.last_seen};
+              g.x, g.y, g.z, g.size, g.first_seen, g.last_seen, g.track, 0};
   }
   return n;
 }

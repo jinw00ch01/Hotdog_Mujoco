@@ -3,6 +3,7 @@
 //   받는 것   hotdog/building          건물 도면 (층 지도, 살필 곳, 계단). 한 번 받으면 임무를 준비한다
 //             hotdog/odom              로봇 자세 (50 Hz). 받을 때마다 상태기계를 한 걸음 돌린다
 //             hotdog/detections        카메라가 본 불 · 연기 · 사람 (5 Hz)
+//             hotdog/people            둘레에 지금 보이는, 서 있거나 걷는 사람 (10 Hz). 임무는 이 사람들을 피해 간다
 //             hotdog/mission/command   "start" | "pause" | "resume"
 //   내는 것   hotdog/cmd_vel           몸 기준 속도 명령 (보행 정책이 받는다)
 //             hotdog/cannon            물대포 팬 · 틸트, 물 on/off
@@ -30,6 +31,7 @@
 #include "hotdog_msgs/msg/detection_array.hpp"
 #include "hotdog_msgs/msg/mission_event.hpp"
 #include "hotdog_msgs/msg/mission_status.hpp"
+#include "hotdog_msgs/msg/person_array.hpp"
 
 namespace {
 
@@ -39,6 +41,7 @@ using hotdog_msgs::msg::DetectionArray;
 using hotdog_msgs::msg::MissionEvent;
 using hotdog_msgs::msg::MissionObject;
 using hotdog_msgs::msg::MissionStatus;
+using hotdog_msgs::msg::PersonArray;
 
 class MissionNode : public rclcpp::Node {
  public:
@@ -55,6 +58,8 @@ class MissionNode : public rclcpp::Node {
     // 감지 구독을 odom 보다 먼저 만든다: 둘이 같이 와 있으면 만든 순서대로 처리하므로, 같은 틱의 감지가 먼저 들어간다
     detection_sub_ = create_subscription<DetectionArray>(
         "hotdog/detections", 10, [this](const DetectionArray::SharedPtr msg) { on_detections(*msg); });
+    people_sub_ = create_subscription<PersonArray>(
+        "hotdog/people", 10, [this](const PersonArray::SharedPtr msg) { on_people(*msg); });
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
         "hotdog/odom", 50, [this](const nav_msgs::msg::Odometry::SharedPtr msg) { on_odom(*msg); });
     command_sub_ = create_subscription<std_msgs::msg::String>(
@@ -83,6 +88,8 @@ class MissionNode : public rclcpp::Node {
       start_requested_ = false;
       paused_ = false;
       pending_.clear();
+      movers_.clear();
+      tracking_ = false;
       fresh_ = false;
       last_state_ = hotdog::State::Idle;
       event_pub_.reset();
@@ -100,6 +107,8 @@ class MissionNode : public rclcpp::Node {
     cfg.return_home = return_home_;
     if (walk_speed_ > 0.0) cfg.walk_speed = walk_speed_;
     cfg.water_speed = water_speed_;
+    cfg.stair_hold_up = msg.stair_hold_up;
+    cfg.stair_hold_down = msg.stair_hold_down;
     auto mission = std::make_unique<hotdog::Mission>(cfg);
     for (const auto& f : msg.floors) {
       const std::size_t cells = static_cast<std::size_t>(f.width) * f.height;
@@ -136,9 +145,19 @@ class MissionNode : public rclcpp::Node {
   void on_detections(const DetectionArray& msg) {
     pending_.clear();
     for (const auto& d : msg.detections) {
-      pending_.push_back({static_cast<hotdog::Kind>(d.kind), d.position.x, d.position.y, d.position.z, d.size});
+      pending_.push_back({static_cast<hotdog::Kind>(d.kind), d.position.x, d.position.y, d.position.z, d.size,
+                          d.track, d.upright});
     }
     fresh_ = true;
+  }
+
+  // 지금 보이는 사람들. 다음 목록이 올 때까지 틱마다 이 목록을 쓴다
+  void on_people(const PersonArray& msg) {
+    tracking_ = true;
+    movers_.clear();
+    for (const auto& p : msg.people) {
+      movers_.push_back({p.id, p.position.x, p.position.y, p.position.z, p.vx, p.vy});
+    }
   }
 
   void on_command(const std::string& command) {
@@ -185,6 +204,9 @@ class MissionNode : public rclcpp::Node {
     in.det = pending_.data();
     in.n_det = static_cast<int>(pending_.size());
     in.det_fresh = fresh_;
+    in.movers = movers_.data();
+    in.n_movers = static_cast<int>(movers_.size());
+    in.tracking = tracking_;
     const hotdog::Output out = mission_->step(in);
     fresh_ = false;                                          // 인식 결과는 한 번만 넣는다
     pending_.clear();
@@ -236,6 +258,7 @@ class MissionNode : public rclcpp::Node {
     s.viewpoints_total = out.viewpoints_total;
     s.goal.x = out.goal.x;
     s.goal.y = out.goal.y;
+    s.waiting_person = out.waiting_person;
     for (const hotdog::Object& o : mission_->objects()) {
       MissionObject m;
       m.id = o.id;
@@ -248,6 +271,8 @@ class MissionNode : public rclcpp::Node {
       m.size = static_cast<float>(o.size);
       m.first_seen = o.first_seen;
       m.last_seen = o.last_seen;
+      m.track = o.track;
+      m.moving = o.moving;
       s.objects.push_back(m);
     }
     status_pub_->publish(s);
@@ -280,6 +305,8 @@ class MissionNode : public rclcpp::Node {
   bool start_requested_ = false;
   bool paused_ = false;
   std::vector<hotdog::Detection> pending_;
+  std::vector<hotdog::Mover> movers_;
+  bool tracking_ = false;              // hotdog/people 을 한 번이라도 받았다 (사람 추적기가 있다)
   bool fresh_ = false;
   hotdog::State last_state_ = hotdog::State::Idle;
   long ticks_ = 0;
@@ -287,6 +314,7 @@ class MissionNode : public rclcpp::Node {
   rclcpp::Subscription<Building>::SharedPtr building_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<DetectionArray>::SharedPtr detection_sub_;
+  rclcpp::Subscription<PersonArray>::SharedPtr people_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr command_sub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
   rclcpp::Publisher<CannonCommand>::SharedPtr cannon_pub_;

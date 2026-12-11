@@ -19,4 +19,5 @@ int32 target                # 지금 끄려는 불의 번호 (없으면 -1)
 int32 viewpoints_done       # 이 층에서 다녀온 살필 곳
 int32 viewpoints_total
 geometry_msgs/Point goal    # 지금 가고 있는 곳
+bool waiting_person         # 사람이 지나가기를 기다리느라 서 있다
 MissionObject[] objects

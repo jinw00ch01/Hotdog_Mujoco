@@ -16,6 +16,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/MissionEvent.msg"
   "msg/FloorMap.msg"
   "msg/Building.msg"
+  "msg/Person.msg"
+  "msg/PersonArray.msg"
   DEPENDENCIES builtin_interfaces geometry_msgs std_msgs
 )
 

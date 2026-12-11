@@ -3,7 +3,7 @@
 MissionRunner 는 원래 같은 프로세스 안의 C++ 라이브러리(MissionCore)를 부른다. RosBrain 은 그것과 같은 모양을
 하고 있지만, step() 이 하는 일은 이렇다.
 
-    1. 이번 틱의 감지 결과(hotdog/detections)와 로봇 자세(hotdog/odom)를 내보낸다
+    1. 이번 틱의 감지 결과(hotdog/detections), 둘레에 보이는 사람(hotdog/people), 로봇 자세(hotdog/odom)를 내보낸다
     2. 임무 노드가 그 odom 으로 만든 명령(hotdog/cmd_vel, hotdog/cannon)이 돌아오기를 기다린다
     3. 받은 명령과 가장 최근의 임무 상태(hotdog/mission/status)를 Output 으로 돌려준다
 
@@ -20,7 +20,7 @@ import numpy as np
 from builtin_interfaces.msg import Time
 from geometry_msgs.msg import Twist
 from hotdog_msgs.msg import (Building, CannonCommand, Detection, DetectionArray, FloorMap, MissionEvent,
-                             MissionStatus)
+                             MissionStatus, Person, PersonArray)
 from nav_msgs.msg import Odometry, Path
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy
@@ -61,10 +61,14 @@ class RosBrain:
 
         self.building = Building()
         self.building.floor_height = float(scene.cfg.floor_height)
+        self.building.stair_hold_up = float(config.stair_hold_up)
+        self.building.stair_hold_down = float(config.stair_hold_down)
         self._floors: dict[int, FloorMap] = {}
         self.building_pub = node.create_publisher(Building, "hotdog/building", latched())
         self.odom_pub = node.create_publisher(Odometry, "hotdog/odom", 50)
         self.detection_pub = node.create_publisher(DetectionArray, "hotdog/detections", 10)
+        self.people_pub = node.create_publisher(PersonArray, "hotdog/people", 10)
+        self._people = None              # 아직 내보내지 않은, 지금 보이는 사람들 (set_people)
         self.command_pub = node.create_publisher(String, "hotdog/mission/command", 10)
         # 구독은 만든 순서대로 처리된다: 속도 명령을 물대포 명령보다 먼저 받도록 먼저 만든다
         node.create_subscription(Twist, "hotdog/cmd_vel", self._on_cmd, 10)
@@ -136,6 +140,10 @@ class RosBrain:
         self._events.clear()
         self._ready = True
 
+    def set_people(self, people):
+        """지금 보이는 사람들 (CMover 들). 다음 틱에 odom 보다 먼저 내보낸다."""
+        self._people = list(people)
+
     def set_paused(self, paused: bool):
         self.command("pause" if paused else "resume")
 
@@ -175,8 +183,10 @@ class RosBrain:
         o.state, o.floor, o.target = int(msg.state), int(msg.floor), int(msg.target)
         o.viewpoints_done, o.viewpoints_total = int(msg.viewpoints_done), int(msg.viewpoints_total)
         o.goal_x, o.goal_y = msg.goal.x, msg.goal.y
+        o.waiting_person = int(msg.waiting_person)
         self._objects = [core.CObject(m.id, m.kind, m.floor, m.status, m.position.x, m.position.y, m.position.z,
-                                      m.size, m.first_seen, m.last_seen) for m in msg.objects]
+                                      m.size, m.first_seen, m.last_seen, m.track, int(m.moving))
+                         for m in msg.objects]
 
     def _on_event(self, msg: MissionEvent):
         self._callbacks += 1
@@ -222,6 +232,7 @@ class RosBrain:
             m.kind = int(d.kind)
             m.position.x, m.position.y, m.position.z = float(d.x), float(d.y), float(d.z)
             m.size = float(d.size)
+            m.track, m.upright = int(d.track), bool(d.upright)
             if boxed:
                 m.distance = float(seen[i].distance)
                 m.box = [int(v) for v in seen[i].box]
@@ -233,6 +244,18 @@ class RosBrain:
         stamp = stamp_of(time)
         if dets is not None:
             self.detection_pub.publish(self.detections(stamp, dets))
+        if self._people is not None:
+            msg = PersonArray()
+            msg.header.stamp = stamp
+            msg.header.frame_id = MAP_FRAME
+            for p in self._people:
+                m = Person()
+                m.id = int(p.id)
+                m.position.x, m.position.y, m.position.z = float(p.x), float(p.y), float(p.z)
+                m.vx, m.vy = float(p.vx), float(p.vy)
+                msg.people.append(m)
+            self.people_pub.publish(msg)
+            self._people = None
         if self.on_state is not None:
             self.on_state(time, stamp)
         self.odom_pub.publish(self.odometry(stamp))

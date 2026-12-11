@@ -44,11 +44,12 @@ class TruthDetector:
             z = cfg.floor_z(s.floor) + s.dz
             pts = [(s.x, s.y, z + ceiling - 0.4)]
             self.targets.append((SMOKE, s.name, s.floor, np.array(pts), s.radius, SMOKE_RANGE, 0.05))
-        for p in scene.scenario.people:
-            z = cfg.floor_z(p.floor)
-            pts = [(p.x, p.y, z + 0.3)] if p.lying else [(p.x, p.y, z + 0.3), (p.x, p.y, z + 1.2)]
+        # 사람은 걸어 다닐 수 있으므로 볼 때마다 지금 자리를 읽는다: (이름, 추적 번호, body, 볼 높이들, 크기)
+        self.people = []
+        for i, p in enumerate(scene.scenario.people):
+            heights = (0.3,) if p.lying else (0.3, 1.2)
             size = PERSON_LYING if p.lying else PERSON_STANDING
-            self.targets.append((PERSON, p.name, p.floor, np.array(pts), size, PERSON_RANGE, 0.45))
+            self.people.append((p.name, i + 1, m.body(p.name).id, heights, size, not p.lying))
         self.seen: set[str] = set()         # 지금까지 한 번이라도 감지된 것의 이름
 
     def visible(self, data: mujoco.MjData, point: np.ndarray, max_range: float, slack: float) -> bool:
@@ -78,5 +79,16 @@ class TruthDetector:
                 continue
             if any(self.visible(data, p, max_range, slack) for p in pts):
                 out.append(Detection(kind, float(pts[0][0]), float(pts[0][1]), float(pts[0][2]), size))
+                self.seen.add(name)
+        z0 = cfg.floor_z(floor)
+        cam = data.cam_xpos[self.cam]
+        for name, track, body, heights, size, upright in self.people:
+            feet = data.xpos[body]                       # 사람 body 의 원점은 발 자리다
+            if not (z0 - 0.5 < feet[2] < z0 + 1.35) or abs(feet[0] - cam[0]) + abs(feet[1] - cam[1]) > 2 * PERSON_RANGE:
+                continue                                 # 다른 층에 있거나 (계단을 반 층 넘게 올라간 사람도) 너무 멀다
+            pts = [feet + (0.0, 0.0, h) for h in heights]
+            if any(self.visible(data, p, PERSON_RANGE, 0.45) for p in pts):
+                out.append(Detection(PERSON, float(feet[0]), float(feet[1]), float(feet[2] + 0.3), size, track,
+                                     upright))
                 self.seen.add(name)
         return out

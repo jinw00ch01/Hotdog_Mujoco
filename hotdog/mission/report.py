@@ -106,6 +106,18 @@ def print_summary(s: dict, wall: float) -> None:
           f" (헛것이나 두 번 센 것 {s['people_extra']}, 위치 오차 평균 {s['person_position_error']:.2f} m)"
           + (f", 지나가는 층에서 더 본 사람 {s['people_passing']}명" if s.get("people_passing") else ""))
     print(f"  연기: {s['smokes_total']}곳 가운데 {s['smokes_found']}곳 발견 (두 번 센 것 {s['smokes_extra']})")
+    c = s.get("crowd")
+    if c:
+        print(f"  걸어 다니는 사람 {c['movers']}명 가운데 로봇이 본 사람 {s.get('movers_seen', 0)}명. 대피하는 {c['evacuees']}명 가운데 "
+              f"건물 밖 {c['outside']}명, 옥상 {c['on_roof']}명 (불이 꺼지기를 기다리는 사람 {c['waiting']}명)")
+        near = ""
+        if c["closest_at"] is not None:
+            t, robot, person = c["closest_at"]
+            near = f", 가장 가까웠던 거리 {c['closest']:.2f} m ({t:.0f} 초, {robot} 와 {person})"
+        print(f"  로봇이 사람과 닿은 횟수 {c['contacts']}{near}, 사람을 기다린 시간 {s.get('waited_people', 0):.0f} 초 "
+              f"({s.get('person_waits', 0)}번), 사람이 길을 막아 미뤘다가 다시 간 불 {s.get('fires_deferred', 0)}곳")
+        for t, robot, person in c["contact_log"][:5]:
+            print(f"    닿음: {t:.1f} 초, {robot} 와 {person}")
     print(f"  수색을 마친 층 {s['floors_done']}, 건너뛴 살필 곳 {s['viewpoints_skipped']}, 묶여서 물러난 횟수 {s['stuck']},"
           f" 계단에서 굳어 잠깐 선 횟수 {s.get('stairs_stalls', 0)}")
     hit = 100.0 * s["drops_on_fire"] / max(s["drops_fired"], 1)
@@ -120,7 +132,8 @@ def print_summary(s: dict, wall: float) -> None:
 
 
 def succeeded(s: dict) -> bool:
-    """임무를 끝까지 마쳤고, 불을 모두 껐고, 사람을 모두 찾았고, 잘못 안 것이 없고, 물리가 튀지 않았는가."""
+    """임무를 끝까지 마쳤고, 불을 모두 껐고, 사람을 모두 찾았고, 잘못 안 것이 없고, 물리가 튀지 않았고, 사람과 닿지 않았는가."""
     return (s["state"] == core.STATES[core.DONE] and s["fires_out"] == s["fires_total"]
             and s["people_found"] == s["people_total"] and s["fires_wrongly_believed_out"] == 0
-            and s["fires_extra"] == 0 and s["people_extra"] == 0 and not s.get("physics_diverged", False))
+            and s["fires_extra"] == 0 and s["people_extra"] == 0 and not s.get("physics_diverged", False)
+            and not (s.get("crowd") or {}).get("contacts", 0))

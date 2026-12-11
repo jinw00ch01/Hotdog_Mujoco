@@ -53,6 +53,8 @@ enum class EventType : int {
   FireMerged = 19,                 // 둘로 센 불이 같은 불이었다 (id 는 없어진 쪽의 번호)
   Yield = 20,                      // 다른 로봇을 기다린다 (id 는 그 로봇의 번호)
   FireOutByPeer = 21,              // 알고 있던 불을 다른 로봇이 껐다고 알려 왔다
+  PersonWait = 22,                 // 사람이 지나가기를 기다린다 (id 는 그 사람의 추적 번호. 계단 앞에서 머무는 것이면 0)
+  FireDeferred = 23,               // 불로 가는 길을 사람이 막고 서 있어서 그 불을 미뤘다. 다른 곳부터 보고 다시 온다
 };
 
 struct MissionConfig {
@@ -87,12 +89,31 @@ struct MissionConfig {
   double peer_radius = 0.5;        // 길을 찾을 때 다른 로봇을 이 반지름의 원으로 피한다 (m)
   double peer_patience = 4.0;      // 앞의 로봇 때문에 이만큼 서 있었으면 돌아갈 길을 다시 찾는다 (s). 번호가 작은 쪽은 1초
   double peer_timeout = 180.0;     // 계단을 이만큼 기다려도 안 비면 그냥 간다 (s). 상대가 쓰러졌을 때를 위한 것
+  // 움직이는 사람이 있을 때 (Input 의 movers 로 지금 보이는 사람들을 받는다)
+  double person_radius = 0.6;      // 길을 찾을 때 걷는 사람을 이 반지름의 원으로 피한다 (m)
+  double person_still_radius = 0.5;  // 서 있는 사람은 이 반지름으로 (m)
+  double person_ahead = 1.6;       // 가는 길의 이만큼 앞까지 사람이 있는지 본다 (m)
+  double person_block = 0.9;       // 그 길에서 이 거리 안에 걷는 사람이 있으면 선다 (m)
+  double person_still_block = 0.65;  // 서 있는 사람은 이 거리 안에 있을 때 (m). 돌아가는 길이 이보다는 멀리 지나간다
+  double person_lead = 0.6;        // 걷는 사람은 이 시간 뒤에 있을 자리도 같이 본다 (s)
+  int person_retries = 3;          // 사람이 길을 막은 불은 이만큼까지 미뤘다가 다시 가 본다. 그래도 막혀 있으면 포기한다
+  double person_retry = 30.0;      // 미룬 불로 다시 가기까지 두는 시간 (s). 그동안 다른 곳을 본다
+  double person_timeout = 25.0;    // 살필 곳으로 가는 길을 사람이 이만큼 막고 있으면 가까이에서 둘러보거나 건너뛴다 (s).
+                                   // 불로 다가가는 길은 이 두 배를 기다리고 그 불을 포기한다
+  // 계단은 폭이 좁아 사람과 비켜 갈 수 없다. 사람은 로봇이 계단 앞에 오면 새로 들어서지 않으므로 (world/crowd.py),
+  // 로봇은 이미 들어선 사람이 다 빠져나올 시간만큼 계단 앞 구역의 어귀에서 머문 뒤에 계단 입구로 간다.
+  double stair_hold_up = 0.0;      // 올라가려고 층에서 계단 앞으로 왔을 때 머무는 시간 (s). 0 이면 머물지 않는다
+  double stair_hold_down = 0.0;    // 내려가려고 왔을 때 (올라오는 사람은 더 오래 걸린다)
+  double stair_clear = 1.0;        // 계단 안에 사람이 이만큼 안 보여야 계단에 들어선다 (s)
+  double stair_gap = 2.2;          // 계단 위에서 가는 쪽 이 거리 안에 사람이 보이면 선다 (m)
 };
 
 struct Detection {
   Kind kind = Kind::Fire;
   double x = 0.0, y = 0.0, z = 0.0;   // 세계 좌표 (m)
   double size = 0.0;                   // 바닥에서 차지하는 반지름 (m)
+  int track = 0;                       // 사람: 같은 사람이면 같은 번호 (인식기가 붙인다. 모르면 0)
+  bool upright = false;                // 사람: 서 있거나 걷는 사람이다 (쓰러진 사람이 아니다)
 };
 
 struct Object {
@@ -104,8 +125,14 @@ struct Object {
   double z = 0.0, size = 0.0;
   double first_seen = 0.0, last_seen = 0.0;
   bool stairs = false;     // 비상계단 안에 있다 (계단 앞에서 올려다보고 찾은 것)
+  int track = 0;           // 사람: 추적 번호 (없으면 0)
+  bool moving = false;     // 사람: 걸어 다니는 것을 보았다 (걷는 모습을, 또는 다른 자리에서 다시)
+  bool upright = false;    // 사람: 서 있거나 걷는 사람이다 (인식기가 그렇게 보았거나 Input 의 movers 에 나왔다). 언제든
+                           // 걸어갈 수 있으므로 지도에 금지 구역을 두지 않고 보일 때마다 피한다. pos 와 floor 는 마지막으로 본 곳이다
   // 아래는 안에서만 쓴다
   int hits = 0, reseen = 0, tries = 0, keepout = -1;
+  int deferred = 0;        // 불: 사람이 길을 막아 미룬 횟수
+  double retry_at = 0.0;   // 불: 미뤘으면 이때부터 다시 끄러 간다
   Vec2 keepout_pos;
   double keepout_size = 0.0;
 };
@@ -132,6 +159,13 @@ struct Peer {
   int claim_stop = 0;                  // 그 방향으로 가다가 계단을 벗어날 층 (방향이 0 이면 뜻이 없다)
 };
 
+// 지금 보이는 사람 (서 있거나 걷는 사람. 쓰러진 사람은 인식 결과로만 받는다).
+struct Mover {
+  int id = 0;                          // 추적 번호 (Detection 의 track 과 같은 번호)
+  double x = 0.0, y = 0.0, z = 0.0;    // 발 자리 (m)
+  double vx = 0.0, vy = 0.0;           // 속도 (m/s)
+};
+
 struct Input {
   double time = 0.0;                   // s
   double x = 0.0, y = 0.0, z = 0.0;    // 몸통 중심 (m)
@@ -142,6 +176,10 @@ struct Input {
   bool det_fresh = false;              // 이번 틱에 새 인식 결과가 들어왔는가 (비어 있어도 새 결과다)
   const Peer* peers = nullptr;         // 다른 로봇들 (없으면 혼자 하는 임무와 똑같이 움직인다)
   int n_peers = 0;
+  const Mover* movers = nullptr;       // 지금 보이는 사람들 (없으면 사람을 피하는 일은 하지 않는다)
+  int n_movers = 0;
+  bool tracking = false;               // movers 를 주는 사람 추적기가 있다 (지금 아무도 안 보여도 true). 한 번도 true 가
+                                       // 아니었으면 서 있는 사람도 쓰러진 사람처럼 지도에 접근 금지 구역으로 둔다
 };
 
 struct Output {
@@ -155,6 +193,7 @@ struct Output {
   int viewpoints_done = 0, viewpoints_total = 0;
   int claim_lo = 0, claim_hi = 0, claim_dir = 0, claim_stop = 0;   // 이 로봇의 계단 차지 (다른 로봇에게 Peer 로 알린다)
   bool waiting = false;                // 다른 로봇을 기다리느라 서 있다
+  bool waiting_person = false;         // 사람이 지나가기를 기다리느라 서 있다
 };
 
 class HOTDOG_API Mission {
@@ -209,7 +248,8 @@ class HOTDOG_API Mission {
   Object* associate(const Detection& d);
   void merge_fires(int id);
   Object* find(int id);
-  Object* pick_fire();
+  Object* pick_fire(bool deferred = false);
+  void defer(Object& fire);
   Object* pick_stair_fire();
   bool in_stair_zone(Vec2 p) const;
   bool is_target(int floor) const;
@@ -219,12 +259,14 @@ class HOTDOG_API Mission {
   void set_keepout(Object& o);
   void clear_keepout(Object& o);
 
+  std::vector<int> add_traffic_discs(GridMap& map, const Vec2* goal);
   bool go_to(Vec2 goal, double reach);
   void enter_floor();
   void finish_floor();
   void begin_scan();
   void begin_approach(Object& fire);
-  bool pick_standoff(const Object& fire, Vec2& out) const;
+  bool pick_standoff(const Object& fire, Vec2& out);
+  bool pick_standoff_in(const GridMap& map, const Object& fire, Vec2& out) const;
   void begin_extinguish(Object& fire);
   void fire_out(Object& fire);
   void give_up(Object& fire);
@@ -244,6 +286,15 @@ class HOTDOG_API Mission {
   int stairs_dir() const;
   Vec2 foot_goal(Vec2 foot, double& reach) const;
   Command traffic(Command cmd);
+  // 사람 피하기
+  bool same_level(const Mover& p) const { return std::fabs(p.z - (z_ - 0.3)) < 0.9; }
+  double mover_speed(int track) const;
+  void watch_people();
+  void wait_for_person(int track);
+  bool stair_hold(int dir);
+  bool stairs_clear() const;
+  bool person_on_stairs_ahead() const;
+  Command avoid_people(Command cmd);
   bool stalled(const Command& cmd);
   void check_stuck(const Command& cmd);
   Command stairs_command();
@@ -310,6 +361,17 @@ class HOTDOG_API Mission {
   double wait_t0_ = -1.0;          // 기다리기 시작한 때 (기다리지 않으면 음수)
   bool wait_emitted_ = false;
   double peer_replan_t_ = -1e9;    // 다른 로봇 때문에 마지막으로 길을 다시 찾은 때
+
+  std::vector<Mover> movers_;      // 이번 틱에 받은 사람들
+  bool tracking_ = false;          // 사람 추적기가 있다 (Input 의 tracking 이 한 번이라도 켜졌거나 movers 가 왔다)
+  double mouth_t0_ = -1.0;         // 계단 앞 구역에 들어선 때 (밖이면 음수). 계단으로 온 층에서는 그 계단에 들어선 때
+  double stair_person_t_ = -1e9;   // 계단 안에 사람이 마지막으로 보인 때
+  bool waiting_person_ = false;    // 이번 틱에 사람을 기다렸다
+  double person_t0_ = -1.0;        // 사람을 기다리기 시작한 때 (기다리지 않으면 음수)
+  bool person_emitted_ = false;
+  double person_replan_t_ = -1e9;  // 사람 때문에 마지막으로 길을 다시 찾은 때
+  double person_last_ = -1e9;      // 사람을 마지막으로 기다린 때
+  bool person_skip_ = false;       // 살필 곳으로 가는 길을 사람이 너무 오래 막았다
 
   std::deque<Event> events_;
 };

@@ -104,20 +104,23 @@ def _paint(occ: np.ndarray, x0: float, y0: float, res: float, shape) -> None:
     occ[iy0:iy1, ix0:ix1] |= inside.astype(np.uint8)
 
 
-def unmapped_bodies(model: mujoco.MjModel, prefixes=("go2/", "person_")) -> set[int]:
-    """지도에 넣지 않는 것: 로봇 자신과 사람."""
+def unmapped_bodies(model: mujoco.MjModel, prefixes=("go2/", "go2b/", "drone/", "person_")) -> set[int]:
+    """지도에 넣지 않는 것: 로봇들과 드론, 사람."""
     return {b for b in range(model.nbody) if model.body(b).name.startswith(prefixes)}
 
 
 def build_grids(model: mujoco.MjModel, data: mujoco.MjData, cfg: BuildingConfig, res: float = RES,
-                band=BAND, high_band=HIGH_BAND) -> dict[int, FloorGrid]:
-    """모든 층의 점유 격자. data 는 mj_forward 가 끝난 상태여야 한다 (도형의 세계 좌표를 쓴다)."""
+                band=BAND, high_band=HIGH_BAND, roof: bool = False) -> dict[int, FloorGrid]:
+    """모든 층의 점유 격자. data 는 mj_forward 가 끝난 상태여야 한다 (도형의 세계 좌표를 쓴다).
+
+    roof=True 면 옥상(roof_level 층)의 지도도 만든다 (로봇은 옥상에 가지 않고, 대피하는 사람이 쓴다).
+    """
     x0, y0 = -MARGIN[0], -MARGIN[1]
     nx = int(round((cfg.size_x + MARGIN[0] + MARGIN[2]) / res))
     ny = int(round((cfg.size_y + MARGIN[1] + MARGIN[3]) / res))
     shapes = _footprints(model, data, unmapped_bodies(model))
     grids = {}
-    for floor in range(1, cfg.floors + 1):
+    for floor in range(1, (cfg.roof_level if roof else cfg.floors) + 1):
         zf = cfg.floor_z(floor)
         occ = np.zeros((ny, nx), dtype=np.uint8)
         high = np.zeros((ny, nx), dtype=np.uint8)

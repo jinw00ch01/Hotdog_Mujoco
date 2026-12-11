@@ -11,3 +11,5 @@ geometry_msgs/Point position
 float32 size
 float64 first_seen      # 처음 본 시각 (s)
 float64 last_seen       # 마지막으로 본 시각 (s)
+int32 track             # 사람: 추적 번호 (없으면 0)
+bool moving             # 사람: 걸어 다니는 것을 보았다. position 과 floor 는 마지막으로 본 곳이다

@@ -93,6 +93,8 @@ class Simulation:
         self._seen, self._seen_at = [], -1.0
         self.animator = HazardAnimator(self.model, self.scene.scenario)
         self.fires = FireField(self.scene.scenario, self.animator)      # 불의 HP. 임무와 직접 쏘기가 같이 쓴다
+        if self.scene.crowd is not None:
+            self.scene.crowd.burning = self.fires.burning
         self.waters = [WaterJet(v, self.fires, seed=1 + i) for i, v in enumerate(self.views)]
         for w in self.waters:
             w.shared = len(self.waters) > 1
@@ -304,11 +306,11 @@ class Simulation:
                 self.scout.control()            # 드론의 정찰 판단과 비행 제어
             if self.mission is not None and not self.mission_paused and not self.mission.finished:
                 self.mission.control()          # 임무 상태기계가 속도 명령과 물대포를 정한다
-                mujoco.mj_step(m, d)
+                self.scene.step()
             else:
                 for i, c in enumerate(self.controllers):        # 물은 고른 로봇만 쏜다
                     c.step(d, 0.0, self.spray_tilt if self.spraying and i == self.sel else 0.0)
-                mujoco.mj_step(m, d)
+                self.scene.step()
                 if d.time >= self.next_water:   # 직접 쏘는 물 (50 Hz)
                     self.next_water = max(self.next_water + 0.02, d.time)
                     for i, w in enumerate(self.waters):

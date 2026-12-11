@@ -54,6 +54,8 @@ def main():
     ap.add_argument("--robots", type=int, default=2, choices=[1, 2], help="Go2 의 수 (기본 2: 층을 나눠 맡는다)")
     ap.add_argument("--no-scout", action="store_true",
                     help="드론 정찰 없이 시나리오가 아는 화재 층을 수색한다 (--scenario all 과 --targets 는 늘 드론 없이)")
+    ap.add_argument("--no-movers", action="store_true",
+                    help="움직이는 사람 없이 (불과 제자리 사람만 있는 9단계까지의 시나리오)")
     ap.add_argument("--no-return", action="store_true", help="다 끝난 뒤 출입구로 돌아오지 않는다")
     ap.add_argument("--speed", type=float, default=0.0, help="걷는 속도 m/s (0 이면 기본값)")
     ap.add_argument("--timeout", type=float, default=0.0, help="모의 시간 한도 (초). 0 이면 층마다 15분")
@@ -75,7 +77,7 @@ def main():
     filament = args.video is not None or args.detector == "camera"
     scene = make_scene(classic=not filament, lamp_shadows=False, spawn="entrance", water_drops=DROPS,
                        scenario=None if args.scenario == "random" else args.scenario, seed=args.seed,
-                       robots=args.robots)
+                       robots=args.robots, movers=not args.no_movers)
     team = Team(scene, top_floor=args.floors or None, return_home=not args.no_return,
                 walk_speed=args.speed or None, verbose=not args.quiet, detector=args.detector)
     if args.targets is not None:
@@ -98,7 +100,7 @@ def main():
         if scout:
             scout.control()
         team.control()
-        mujoco.mj_step(m, d)
+        scene.step()
         if video:
             team.animator.update(d.time)
             video.maybe_frame(d)
