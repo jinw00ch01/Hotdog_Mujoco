@@ -203,7 +203,7 @@ def main():
                     help="재료가 있는 곳 (카메라 영상 여섯 개, cams.json, cams.log, hud.mp4, hud.json, hud.log)")
     ap.add_argument("--out", type=Path, default=Path("build/demo/hotdog_demo.mp4"))
     ap.add_argument("--max-mib", type=float, default=19.0, help="이보다 크면 화질을 낮춰 다시 만든다")
-    ap.add_argument("--speed", type=float, default=16.0, help="두 번째 실행의 가운데를 빨리 감는 배속")
+    ap.add_argument("--speed", type=float, default=2.0, help="두 번째 실행의 가운데를 빨리 감는 배속")
     ap.add_argument("--summary", default="", help="마지막 화면의 둘째 줄 (없으면 기록에서 만든다)")
     ap.add_argument("--no-hud", action="store_true", help="HUD 녹화 없이 카메라 장면만 붙인다 (확인용)")
     ap.add_argument("--stills", type=Path, metavar="DIR",
