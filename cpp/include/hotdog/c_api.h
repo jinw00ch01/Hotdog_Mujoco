@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define HD_ABI_VERSION 3
+#define HD_ABI_VERSION 4
 
 typedef struct hd_mission hd_mission;
 
@@ -108,8 +108,59 @@ typedef struct hd_water_stats {
   double spray_time, on_target_time;
 } hd_water_stats;
 
+/* 정찰 드론 (hotdog/scout.hpp) */
+typedef struct hd_scout hd_scout;
+
+typedef struct hd_scout_config {
+  int32_t floors;
+  int32_t confirm;         /* 이만큼 여러 번 보여야 믿는다 */
+  double floor_height;
+  double size_x, size_y;   /* 건물 바닥 크기. 남쪽 외벽은 y = 0 */
+  double standoff;         /* 외벽에서 떨어져 나는 거리 */
+  double column;           /* 두 열의 자리: 외벽 폭의 이 비율과 (1 - 이 비율) */
+  double low;              /* 훑기 시작하는 높이 */
+  double above_top;
+  double roof_height;      /* 옥상 위를 지날 때 옥상 바닥에서의 높이 */
+  double roof_hover;
+  double scan_speed, transit_speed;
+  double watch_distance;
+  double reach;
+  double fire_merge, person_merge, smoke_merge, plume_merge;
+} hd_scout_config;
+
+typedef struct hd_scout_detection {
+  int32_t kind;            /* 0 불, 1 연기, 2 사람 */
+  int32_t floor;           /* 인식 쪽이 높이로 정한 층 (옥상은 floors + 1, 모르면 0) */
+  int32_t outside;         /* 건물 밖에 있는 것 (창밖으로 새는 연기) */
+  int32_t reserved;
+  double x, y, z, size;
+} hd_scout_detection;
+
+typedef struct hd_scout_input {
+  double time, x, y, z;
+  const hd_scout_detection* det;
+  int32_t n_det;
+  int32_t det_fresh;
+} hd_scout_input;
+
+typedef struct hd_scout_output {
+  double x, y, z, yaw, speed, progress;
+  int32_t state;           /* 0 대기, 1 이륙, 2 상승, 3 옥상, 4 하강, 5 지켜봄 */
+  int32_t leg;
+} hd_scout_output;
+
+typedef struct hd_sighting {
+  int32_t id, kind, floor, outside, frames, confirmed;
+  double x, y, z, size, first_seen, last_seen;
+} hd_sighting;
+
+typedef struct hd_floor_summary {
+  int32_t floor, fires, smokes, people, plumes, reserved;
+} hd_floor_summary;
+
 HD_API int hd_abi_version(void);
-/* 0 config, 1 detection, 2 input, 3 output, 4 object, 5 event, 6 viewpoint, 7 water_config, 8 water_stats */
+/* 0 config, 1 detection, 2 input, 3 output, 4 object, 5 event, 6 viewpoint, 7 water_config, 8 water_stats,
+   9 scout_config, 10 scout_detection, 11 scout_input, 12 scout_output, 13 sighting, 14 floor_summary */
 HD_API int hd_sizeof(int which);
 HD_API void hd_default_config(hd_config* cfg);
 
@@ -161,6 +212,19 @@ HD_API int hd_water_hit_fires(hd_water* w, int32_t* ids, int max);
 HD_API int hd_water_particles(hd_water* w, double* xyz, int32_t* kind, int max);
 HD_API void hd_water_get_stats(hd_water* w, hd_water_stats* out);
 HD_API void hd_water_clear(hd_water* w);
+
+/* 정찰 드론. 이벤트는 hd_event 에 담는다 (type: 0 시작, 1 불, 2 연기, 3 사람, 4 창밖 연기, 5 화재 층, 6 정찰 끝,
+   7 상태 바뀜. id 는 본 것의 번호, 상태 바뀜이면 새 상태). */
+HD_API void hd_scout_default_config(hd_scout_config* cfg);
+HD_API hd_scout* hd_scout_create(const hd_scout_config* cfg);
+HD_API void hd_scout_destroy(hd_scout* s);
+HD_API void hd_scout_start(hd_scout* s, double pad_x, double pad_y, double time);
+HD_API void hd_scout_step(hd_scout* s, const hd_scout_input* in, hd_scout_output* out);
+HD_API int hd_scout_sightings(hd_scout* s, hd_sighting* out, int max);
+/* 불이나 실내 연기가 확인된 층들 (오름차순). 개수를 돌려준다. */
+HD_API int hd_scout_fire_floors(hd_scout* s, int32_t* out, int max);
+HD_API int hd_scout_summary(hd_scout* s, hd_floor_summary* out, int max);
+HD_API int hd_scout_poll_event(hd_scout* s, hd_event* out);
 
 #ifdef __cplusplus
 }

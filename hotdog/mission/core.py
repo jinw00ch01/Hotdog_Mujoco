@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CPP_DIR = ROOT / "cpp"
 BUILD_DIR = ROOT / "build" / "cpp"
 LIB_PATH = BUILD_DIR / "libhotdog_core.so"
-ABI_VERSION = 3
+ABI_VERSION = 4
 
 STATES = ["대기", "수색", "둘러보기", "접근", "소화", "계단", "복귀", "완료", "실패", "빠져나오기"]
 IDLE, SEARCH, SCAN, APPROACH, EXTINGUISH, STAIRS, RETURN, DONE, FAILED, RECOVER = range(10)
@@ -72,6 +72,47 @@ class CEvent(C.Structure):
 
 class CViewpoint(C.Structure):
     _fields_ = [("x", C.c_double), ("y", C.c_double), ("scan", C.c_int32), ("state", C.c_int32)]
+
+
+SCOUT_STATES = ["대기", "이륙", "상승", "옥상", "하강", "지켜봄"]
+SCOUT_IDLE, SCOUT_TAKEOFF, SCOUT_ASCEND, SCOUT_ROOF, SCOUT_DESCEND, SCOUT_WATCH = range(6)
+SCOUT_EVENTS = ["정찰 시작", "불 보임", "연기 보임", "사람 보임", "창밖 연기 보임", "화재 층 확인", "정찰 끝", "상태 바뀜"]
+(SEV_START, SEV_FIRE, SEV_SMOKE, SEV_PERSON, SEV_PLUME, SEV_FIRE_FLOOR, SEV_SCAN_DONE, SEV_STATE) = range(8)
+
+
+class ScoutConfig(C.Structure):
+    _fields_ = [("floors", C.c_int32), ("confirm", C.c_int32), ("floor_height", C.c_double), ("size_x", C.c_double),
+                ("size_y", C.c_double), ("standoff", C.c_double), ("column", C.c_double), ("low", C.c_double),
+                ("above_top", C.c_double), ("roof_height", C.c_double), ("roof_hover", C.c_double),
+                ("scan_speed", C.c_double), ("transit_speed", C.c_double), ("watch_distance", C.c_double),
+                ("reach", C.c_double), ("fire_merge", C.c_double), ("person_merge", C.c_double),
+                ("smoke_merge", C.c_double), ("plume_merge", C.c_double)]
+
+
+class CScoutDetection(C.Structure):
+    _fields_ = [("kind", C.c_int32), ("floor", C.c_int32), ("outside", C.c_int32), ("reserved", C.c_int32),
+                ("x", C.c_double), ("y", C.c_double), ("z", C.c_double), ("size", C.c_double)]
+
+
+class CScoutInput(C.Structure):
+    _fields_ = [("time", C.c_double), ("x", C.c_double), ("y", C.c_double), ("z", C.c_double),
+                ("det", C.POINTER(CScoutDetection)), ("n_det", C.c_int32), ("det_fresh", C.c_int32)]
+
+
+class ScoutOutput(C.Structure):
+    _fields_ = [("x", C.c_double), ("y", C.c_double), ("z", C.c_double), ("yaw", C.c_double), ("speed", C.c_double),
+                ("progress", C.c_double), ("state", C.c_int32), ("leg", C.c_int32)]
+
+
+class CSighting(C.Structure):
+    _fields_ = [("id", C.c_int32), ("kind", C.c_int32), ("floor", C.c_int32), ("outside", C.c_int32),
+                ("frames", C.c_int32), ("confirmed", C.c_int32), ("x", C.c_double), ("y", C.c_double),
+                ("z", C.c_double), ("size", C.c_double), ("first_seen", C.c_double), ("last_seen", C.c_double)]
+
+
+class CFloorSummary(C.Structure):
+    _fields_ = [("floor", C.c_int32), ("fires", C.c_int32), ("smokes", C.c_int32), ("people", C.c_int32),
+                ("plumes", C.c_int32), ("reserved", C.c_int32)]
 
 
 class WaterConfig(C.Structure):
@@ -139,7 +180,8 @@ def lib() -> C.CDLL:
         raise RuntimeError("libhotdog_core.so 와 hotdog/mission/core.py 의 인터페이스 판이 다릅니다.")
     L.hd_sizeof.restype = C.c_int
     for which, struct in enumerate((Config, CDetection, CInput, Output, CObject, CEvent, CViewpoint, WaterConfig,
-                                    WaterStats)):
+                                    WaterStats, ScoutConfig, CScoutDetection, CScoutInput, ScoutOutput, CSighting,
+                                    CFloorSummary)):
         if L.hd_sizeof(which) != C.sizeof(struct):
             raise RuntimeError(f"{struct.__name__} 구조체 크기가 C++ 쪽과 다릅니다.")
     u8 = C.POINTER(C.c_uint8)
@@ -192,6 +234,20 @@ def lib() -> C.CDLL:
     L.hd_water_particles.argtypes = [C.c_void_p, dbl, i32, C.c_int]
     L.hd_water_get_stats.argtypes = [C.c_void_p, C.POINTER(WaterStats)]
     L.hd_water_clear.argtypes = [C.c_void_p]
+    L.hd_scout_default_config.argtypes = [C.POINTER(ScoutConfig)]
+    L.hd_scout_create.restype = C.c_void_p
+    L.hd_scout_create.argtypes = [C.POINTER(ScoutConfig)]
+    L.hd_scout_destroy.argtypes = [C.c_void_p]
+    L.hd_scout_start.argtypes = [C.c_void_p, C.c_double, C.c_double, C.c_double]
+    L.hd_scout_step.argtypes = [C.c_void_p, C.POINTER(CScoutInput), C.POINTER(ScoutOutput)]
+    L.hd_scout_sightings.restype = C.c_int
+    L.hd_scout_sightings.argtypes = [C.c_void_p, C.POINTER(CSighting), C.c_int]
+    L.hd_scout_fire_floors.restype = C.c_int
+    L.hd_scout_fire_floors.argtypes = [C.c_void_p, i32, C.c_int]
+    L.hd_scout_summary.restype = C.c_int
+    L.hd_scout_summary.argtypes = [C.c_void_p, C.POINTER(CFloorSummary), C.c_int]
+    L.hd_scout_poll_event.restype = C.c_int
+    L.hd_scout_poll_event.argtypes = [C.c_void_p, C.POINTER(CEvent)]
     _lib = L
     return L
 
@@ -306,6 +362,67 @@ class MissionCore:
         out = np.zeros((ny, nx), dtype=np.float32)
         n = self.L.hd_mission_clearance(self.h, floor, out.ctypes.data_as(C.POINTER(C.c_float)), out.size)
         return out if n else None
+
+
+def default_scout_config() -> ScoutConfig:
+    cfg = ScoutConfig()
+    lib().hd_scout_default_config(C.byref(cfg))
+    return cfg
+
+
+class ScoutCore:
+    """C++ Scout 하나: 정찰 드론의 비행 계획과, 본 것을 묶은 보고."""
+
+    def __init__(self, config: ScoutConfig | None = None):
+        self.L = lib()
+        self.config = config or default_scout_config()
+        self.h = self.L.hd_scout_create(C.byref(self.config))
+
+    def close(self):
+        if self.h:
+            self.L.hd_scout_destroy(self.h)
+            self.h = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def start(self, pad_x: float, pad_y: float, time: float):
+        self.L.hd_scout_start(self.h, pad_x, pad_y, time)
+
+    def step(self, time: float, x: float, y: float, z: float, detections=None) -> ScoutOutput:
+        """detections: (kind, x, y, z, size, floor, outside) 들. None 이면 이번 틱에는 새 인식 결과가 없다는 뜻이다."""
+        dets = detections or []
+        arr = (CScoutDetection * max(len(dets), 1))(
+            *[CScoutDetection(int(k), int(floor), int(bool(outside)), 0, x_, y_, z_, size)
+              for k, x_, y_, z_, size, floor, outside in dets])
+        inp = CScoutInput(time, x, y, z, arr, len(dets), int(detections is not None))
+        out = ScoutOutput()
+        self.L.hd_scout_step(self.h, C.byref(inp), C.byref(out))
+        return out
+
+    def events(self) -> list[Event]:
+        out, e = [], CEvent()
+        while self.L.hd_scout_poll_event(self.h, C.byref(e)):
+            out.append(Event(e.type, e.floor, e.id, e.x, e.y, e.time))
+        return out
+
+    def sightings(self) -> list[CSighting]:
+        arr = (CSighting * 512)()
+        n = self.L.hd_scout_sightings(self.h, arr, 512)
+        return [arr[i] for i in range(n)]
+
+    def fire_floors(self) -> list[int]:
+        arr = (C.c_int32 * 64)()
+        n = self.L.hd_scout_fire_floors(self.h, arr, 64)
+        return [int(arr[i]) for i in range(n)]
+
+    def summary(self) -> list[CFloorSummary]:
+        arr = (CFloorSummary * 64)()
+        n = self.L.hd_scout_summary(self.h, arr, 64)
+        return [arr[i] for i in range(n)]
 
 
 DROP, SPLASH, STEAM = 0, 1, 2        # 물 알갱이의 종류

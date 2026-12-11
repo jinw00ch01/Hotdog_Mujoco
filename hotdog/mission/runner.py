@@ -89,18 +89,16 @@ class MissionRunner:
         p = stair_points(cfg)
         self.core.set_stairs(p["a_foot"], p["a_top"], p["b_top"], p["b_foot"])
         self.core.set_stair_zone(cfg.stair_x0, cfg.stair_y0, cfg.size_x, cfg.stair_y0 + cfg.stair_w)
-        top = int(config.top_floor)
-        if targets is None:
-            targets = scene.scenario.fire_floors
-        self.targets = sorted({int(f) for f in targets if 1 <= int(f) <= top}) or list(range(1, top + 1))
-        self.core.set_targets(self.targets)
+        self.top = int(config.top_floor)
+        self.started = False
+        self.targets: list[int] = []
+        self.set_targets(scene.scenario.fire_floors if targets is None else targets)
         home = spawn_points(cfg)["entrance"]
         self.core.set_home(home.x, home.y)
 
         self.out = core.Output()
         self.events: list[core.Event] = []
         self.track = Track()
-        self.started = False
         self.next_tick = self.next_detect = self.next_track = 0.0
         self.pan = self.tilt = 0.0
         self.douse_log: list[tuple[float, int, int]] = []    # 끈 불마다 (걸린 시간, 그동안 쏜 구슬, 맞은 구슬)
@@ -130,6 +128,17 @@ class MissionRunner:
         return int(np.clip(round((z - 0.3) / cfg.floor_height) + 1, 1, cfg.floors))
 
     # --- 진행 ---------------------------------------------------------------
+    def set_targets(self, floors):
+        """수색할 층을 정한다 (임무를 시작하기 전에만). 드론이 정찰해서 알려 준 화재 층을 넘길 때 쓴다.
+
+        top_floor 위의 층은 빼고, 남는 것이 없으면 top_floor 까지의 모든 층을 수색한다.
+        """
+        if self.started:
+            raise RuntimeError("임무를 시작한 뒤에는 수색할 층을 바꿀 수 없습니다")
+        self.targets = (sorted({int(f) for f in floors if 1 <= int(f) <= self.top})
+                        or list(range(1, self.top + 1)))
+        self.core.set_targets(self.targets)
+
     def start(self):
         d = self.scene.data
         x, y, _, _ = self.pose()
@@ -195,9 +204,12 @@ class MissionRunner:
         return (float(np.clip(math.atan2(body[1], body[0]), -2.6, 2.6)),
                 float(np.clip(-math.atan2(body[2], math.hypot(body[0], body[1])), -1.0, 0.5)))
 
-    def step(self):
-        """물리 스텝 하나 (필요하면 그 전에 제어 틱)."""
-        m, d = self.scene.model, self.scene.data
+    def control(self):
+        """물리 스텝 하나에 앞서 부른다 (필요하면 제어 틱도). 시작 전과 끝난 뒤에는 제자리에 서 있는다.
+
+        드론과 같이 돌릴 때는 이것과 ScoutRunner.control() 을 부른 뒤 mj_step 을 한 번만 밟는다.
+        """
+        d = self.scene.data
         if self.started and not self.finished and d.time >= self.next_tick - 1e-9:
             self.next_tick += TICK
             if d.time > self.next_tick:
@@ -206,7 +218,11 @@ class MissionRunner:
         elif self.finished:
             self.ctl.command[:] = 0.0
         self.ctl.step(d, self.pan, self.tilt)
-        mujoco.mj_step(m, d)
+
+    def step(self):
+        """물리 스텝 하나 (필요하면 그 전에 제어 틱)."""
+        self.control()
+        mujoco.mj_step(self.scene.model, self.scene.data)
 
     def close(self):
         """감지기의 렌더러를 놓아 주고, 날고 있던 물을 치운다."""

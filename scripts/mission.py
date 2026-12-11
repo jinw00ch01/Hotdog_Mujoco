@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """화재 수색 · 진압 임무를 창 없이 처음부터 끝까지 돌린다 (.venv 로 실행).
 
-    python scripts/mission.py                    # 2~3개 층에 무작위로 불. 불이 난 층만 수색하고 출입구로 돌아온다
+    python scripts/mission.py                    # 2~3개 층에 무작위로 불. 드론이 찾은 층만 수색하고 출입구로 돌아온다
     python scripts/mission.py --seed 1           # 같은 씨앗이면 같은 층에 같은 불 (씨앗 1 은 6층과 8층)
-    python scripts/mission.py --scenario all     # 모든 층에 불이 두세 곳씩. 1층부터 10층까지 다 수색한다
+    python scripts/mission.py --no-scout         # 드론 없이, 시나리오가 아는 화재 층으로 바로 간다
+    python scripts/mission.py --scenario all     # 모든 층에 불이 두세 곳씩. 드론 없이 1층부터 10층까지 다 수색한다
     python scripts/mission.py --scenario all --floors 2     # 2층까지만
-    python scripts/mission.py --targets 3 5      # 수색할 층을 직접 정한다
+    python scripts/mission.py --targets 3 5      # 수색할 층을 직접 정한다 (드론 없이)
     python scripts/mission.py --no-return        # 꼭대기 층에서 끝낸다
     python scripts/mission.py --map out.png      # 층마다 지도 위에 지나간 길을 그린 그림
     python scripts/mission.py --video out.mp4    # 추적 카메라 영상, 실제 속도 (ffmpeg 필요, --video-speed 4 는 4배속)
-    python scripts/mission.py --detector truth   # 카메라 그림 대신 정답 위치로 감지 (그림을 그리지 않는다)
+    python scripts/mission.py --detector truth   # 로봇은 카메라 그림 대신 정답 위치로 감지 (드론은 늘 카메라 그림으로 본다)
 
-로봇은 출입구 앞에서 시작한다. 수색할 층까지 계단으로 올라가서 방과 로비를 돌며 둘러보고, 불을 보면 다가가서
+먼저 정찰 드론이 건물 남쪽 외벽을 1층부터 옥상까지 훑어 불이 난 층을 찾는다 (hotdog/mission/scout.py. 35초쯤).
+그동안 로봇은 출입구 앞에 서 있다가, 드론이 알려 준 층으로 간다. 드론은 그 뒤로도 건물 앞에 떠서 지켜본다.
+로봇은 수색할 층까지 계단으로 올라가서 방과 로비를 돌며 둘러보고, 불을 보면 다가가서
 물대포로 끄고, 사람을 보면 위치를 알리고, 다 본 층은 계단으로 다음 층에 간다. 계단 앞에서는 위쪽 계단참을 올려다보고
 불이 있으면 끄고 나서 올라간다. 임무 상태기계와 경로 계획은 C++ (cpp/) 이다.
 불 · 연기 · 사람은 Body 카메라 그림에서 찾는다 (hotdog/perception/camera.py).
-끝나면 결과를 견줘 보고, 모든 불을 끄고 모든 사람을 찾았으면 0, 아니면 1 로 끝난다.
+끝나면 결과를 견줘 보고, 드론이 화재 층을 빠짐없이 찾았고 로봇이 모든 불을 끄고 모든 사람을 찾았으면 0, 아니면 1 로 끝난다.
 """
 
 import argparse
@@ -27,10 +30,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import mujoco
+
 from hotdog.mission.report import print_summary, succeeded
 from hotdog.mission.runner import MissionRunner
 from hotdog.mission.water import DROPS
 from hotdog.scene import make_scene
+
+SCOUT_LIMIT = 120.0      # 드론 정찰이 이보다 오래 걸리면 그만 기다린다 (모의 시간, 초)
 
 
 def main():
@@ -39,7 +46,9 @@ def main():
     ap.add_argument("--seed", type=int, help="화재 시나리오의 씨앗 (같으면 같은 층에 같은 불. 없으면 매번 다르다)")
     ap.add_argument("--scenario", default="random", choices=["random", "all"],
                     help="random: 2~3개 층에 불 (기본). all: 모든 층에 불이 두세 곳씩 있는 예전 시나리오")
-    ap.add_argument("--targets", type=int, nargs="*", help="수색할 층 (기본: 불이 난 층)")
+    ap.add_argument("--targets", type=int, nargs="*", help="수색할 층 (기본: 드론이 찾은 화재 층)")
+    ap.add_argument("--no-scout", action="store_true",
+                    help="드론 정찰 없이 시나리오가 아는 화재 층을 수색한다 (--scenario all 과 --targets 는 늘 드론 없이)")
     ap.add_argument("--no-return", action="store_true", help="다 끝난 뒤 출입구로 돌아오지 않는다")
     ap.add_argument("--speed", type=float, default=0.0, help="걷는 속도 m/s (0 이면 기본값)")
     ap.add_argument("--timeout", type=float, default=0.0, help="모의 시간 한도 (초). 0 이면 층마다 15분")
@@ -67,27 +76,55 @@ def main():
         print(f"화재 층: {', '.join(f'{f}층' for f in sc.fire_floors)} (seed {sc.seed})  "
               f"불 {len(sc.fires)}곳 (큰불 {sum(f.big for f in sc.fires)}, 계단 {sum(f.stairs for f in sc.fires)}), "
               f"사람 {len(sc.people)}명", flush=True)
-    print(f"수색할 층: {', '.join(f'{f}층' for f in runner.targets)}", flush=True)
     video = None
     if args.video:
         from hotdog.render import ChaseVideo
         width, height = (int(v) for v in args.video_size.lower().split("x"))
         video = ChaseVideo(scene, args.video, width=width, height=height, speed=args.video_speed)
-    d = scene.data
-    limit = args.timeout or (900.0 * len(runner.targets) + 60.0 * runner.targets[-1])
-    t0 = time.time()
-    runner.start()
-    while not runner.finished and d.time < limit:
-        runner.step()
+    m, d = scene.model, scene.data
+
+    def step():
+        """물리 스텝 하나: 드론과 로봇의 제어를 먼저 하고 한 번만 밟는다."""
+        if scout:
+            scout.control()
+        runner.control()
+        mujoco.mj_step(m, d)
         if video:
             runner.animator.update(d.time)
             video.maybe_frame(d)
+
+    t0 = time.time()
+    scout = None
+    if not args.no_scout and args.scenario == "random" and args.targets is None and scene.drone is not None:
+        from hotdog.mission.scout import ScoutRunner
+        scout = ScoutRunner(scene, animator=runner.animator, verbose=not args.quiet)
+        scout.start()
+        while not scout.scan_done and d.time < SCOUT_LIMIT:
+            step()                              # 로봇은 그동안 출입구 앞에 서 있다
+        found = scout.fire_floors()
+        if not found:
+            print("드론이 불이 난 층을 찾지 못했다. 모든 층을 수색한다.", flush=True)
+        runner.set_targets(found)
+    print(f"수색할 층: {', '.join(f'{f}층' for f in runner.targets)}", flush=True)
+    t_mission = d.time
+    limit = t_mission + (args.timeout or (900.0 * len(runner.targets) + 60.0 * runner.targets[-1]))
+    runner.start()
+    while not runner.finished and d.time < limit:
+        step()
     wall = time.time() - t0
     if video:
         video.close()
         print(f"영상: {args.video}")
     s = runner.summary()
+    s["mission_time"] = float(d.time - t_mission)          # 로봇이 출발해서 끝낼 때까지 (time 은 정찰까지 더한 것)
+    if scout:
+        s["scout"] = scout.summary()
+        s["scout"]["drone_height"] = float(scene.drone.pos(d)[2])
+        scout.close()
     runner.close()
+    if scout:
+        from hotdog.mission.scout import print_scout_summary
+        print_scout_summary(s["scout"], scene.cfg.floors)
     print_summary(s, wall)
     if args.map:
         from hotdog.mission.report import draw_map
@@ -95,7 +132,7 @@ def main():
         print(f"지도: {args.map}")
     if args.json:
         args.json.write_text(json.dumps(s, ensure_ascii=False, indent=2))
-    ok = succeeded(s)
+    ok = succeeded(s) and not (scout and (s["scout"]["fire_floors_missed"] or s["scout"]["scan_time"] is None))
     print("성공" if ok else "실패", flush=True)
     sys.stdout.flush()
     os._exit(0 if ok else 1)

@@ -9,6 +9,7 @@ import mujoco
 import numpy as np
 
 from .robot.go2 import Go2, go2_spec
+from .robot.x2 import Drone, x2_spec
 from .sensors.chase_camera import CHASE_BODY_XML, ChaseCamera
 from .world.building import BuildingConfig, building_xml
 from .world.hazards import (HAZARD_ASSETS, HAZARD_ASSETS_CLASSIC, Scenario, default_scenario, hazards_xml,
@@ -19,6 +20,12 @@ from .world.props import Prop, prop_assets, props_xml, street_xml
 
 
 ROBOT_PREFIX = "go2/"     # 로봇 쪽 이름은 모두 go2/base, go2/body_cam 처럼 붙는다
+DRONE_PREFIX = "drone/"   # 정찰 드론 쪽 이름은 drone/x2, drone/front_cam 처럼 붙는다
+
+
+def drone_pad(cfg: BuildingConfig) -> tuple[float, float]:
+    """정찰 드론이 뜨고 내리는 자리: 출입구 앞 도로 위 (소방차 동쪽)."""
+    return sum(cfg.entrance) / 2 + 2.0, -6.0
 
 
 @dataclass
@@ -60,12 +67,16 @@ class Scene:
     cfg: BuildingConfig
     scenario: Scenario
     chase: ChaseCamera | None = None      # 로봇을 따라가는 추적 카메라 (카메라 이름 "chase_cam")
+    drone: Drone | None = None            # 정찰 드론 (make_scene 의 drone=False 면 없다)
 
     def reset(self, spawn: Spawn | str = "entrance"):
         if isinstance(spawn, str):
             spawn = spawn_points(self.cfg)[spawn]
         mujoco.mj_resetData(self.model, self.data)
         self.robot.reset(self.data, (spawn.x, spawn.y), self.cfg.floor_z(spawn.floor), spawn.yaw)
+        if self.drone is not None:              # 드론은 늘 이착륙장에서 건물(북쪽)을 보고 시작한다
+            self.drone.reset(self.data, (*drone_pad(self.cfg), DRONE_REST_Z), math.pi / 2)
+            mujoco.mj_forward(self.model, self.data)
         if self.chase is not None:
             self.chase.reset(self.data)
 
@@ -74,7 +85,7 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | Non
                hazards: bool = True, spawn: Spawn | str = "entrance",
                props: list[Prop] | None = None, classic: bool = False,
                lamp_shadows: bool = True, lidar_markers: int = 0, water_drops: int = 0,
-               seed: int | None = None) -> Scene:
+               seed: int | None = None, drone: bool = True) -> Scene:
     """props=None 이면 기본 가구 배치, [] 이면 빈 건물.
 
     scenario: 화재 시나리오. None 이면 2~3개 층에 무작위로 불을 낸다 (random_scenario. seed 가 같으면 같은 시나리오,
@@ -85,6 +96,7 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | Non
     lamp_shadows: 천장등이 그림자를 만들지. 끄면 렌더가 빨라진다.
     lidar_markers: 라이다 점을 그릴 작은 공의 개수 (set_markers 로 옮긴다).
     water_drops: 물대포의 물 구슬을 그릴 공의 개수 (WaterPool 이 옮긴다). 0 이면 물은 계산만 되고 보이지 않는다.
+    drone: 정찰 드론(Skydio X2)을 출입구 앞 이착륙장에 둔다. 제어기를 돌리지 않으면 그 자리에 앉아 있다.
     """
     cfg = cfg or BuildingConfig()
     if not hazards:
@@ -101,17 +113,31 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | Non
         f'pos="0 0 {MARKER_PARK_Z}" material="marker"/>' for k in range(lidar_markers))
     world = "\n    ".join([interior_xml(cfg, lamp_shadows=lamp_shadows), street_xml(cfg), props_xml(cfg, props),
                             hazards_xml(cfg, scenario), markers, water_xml(water_drops),
-                            CHASE_BODY_XML.format(fovy=50)])
+                            CHASE_BODY_XML.format(fovy=50), drone_pad_xml(cfg) if drone else ""])
     assets = (HAZARD_ASSETS_CLASSIC if classic else HAZARD_ASSETS) + prop_assets(props) + MARKER_ASSET + WATER_ASSET
     xml = building_xml(cfg, extra_worldbody=world, extra_asset=assets)
     spec = mujoco.MjSpec.from_string(xml)
     spec.attach(go2_spec(), frame=spec.worldbody.add_frame(), prefix=ROBOT_PREFIX)
+    if drone:                                   # Go2 뒤에 붙인다: Go2 의 관절 · 구동기 번호가 드론이 없을 때와 같다
+        px, py = drone_pad(cfg)
+        spec.attach(x2_spec(), frame=spec.worldbody.add_frame(pos=[px, py, DRONE_REST_Z - 0.1]), prefix=DRONE_PREFIX)
     model = spec.compile()
     data = mujoco.MjData(model)
     robot = Go2(model, ROBOT_PREFIX)
-    scene = Scene(model, data, robot, cfg, scenario, ChaseCamera(model, robot.base_body))
+    scene = Scene(model, data, robot, cfg, scenario, ChaseCamera(model, robot.base_body),
+                  Drone(model, DRONE_PREFIX) if drone else None)
     scene.reset(spawn)
     return scene
+
+
+DRONE_REST_Z = 0.005       # 이착륙장에 앉아 있을 때 드론 몸통 원점의 높이 (m). 충돌 상자의 밑면이 원점 높이다
+
+
+def drone_pad_xml(cfg: BuildingConfig) -> str:
+    """도로 위의 드론 이착륙 표시 (얇은 판. 충돌하지 않는다)."""
+    x, y = drone_pad(cfg)
+    return (f'<geom name="drone_pad" class="visual" type="cylinder" material="roof_pad" pos="{x} {y} 0.009" size="0.7 0.001"/>\n    '
+            f'<geom name="drone_pad_ring" class="visual" type="cylinder" material="marking" pos="{x} {y} 0.008" size="0.8 0.001"/>')
 
 
 MARKER_PARK_Z = -5.0       # 쓰지 않는 표시용 공은 땅속에 둔다

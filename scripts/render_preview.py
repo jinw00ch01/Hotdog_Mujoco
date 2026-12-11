@@ -83,6 +83,13 @@ def main():
     top_z = cfg.floors * cfg.floor_height                  # 길 건너 인도에서 올려다본 모습
     shot("tower.png", free_camera([cfg.size_x / 2 - 2, 0.0, top_z * 0.48], 34.2, 150, 19))
     shot("rooftop.png", free_camera([cfg.size_x / 2 + 1.5, cfg.size_y / 2, top_z + 0.8], 24.0, 118, -28))
+    if scene.drone is not None:                            # 불이 난 층 앞에 떠 있는 정찰 드론 (뒤에서 본 모습)
+        floor = sc.fire_floors[0] if sc.fire_floors else 2
+        at = [cfg.size_x * 0.75, -9.0, cfg.floor_z(floor) + 2.3]          # 정찰할 때 올라가는 열, 외벽에서 9 m
+        rest = data.qpos[scene.drone.qadr:scene.drone.qadr + 7].copy()
+        scene.drone.reset(data, at, math.pi / 2)
+        shot("drone.png", free_camera([at[0] + 0.4, at[1] + 0.9, at[2] + 0.3], 2.8, 100, -9))
+        data.qpos[scene.drone.qadr:scene.drone.qadr + 7] = rest          # 이착륙장으로 되돌린다
 
     # 층별 평면도: 그 층 천장보다 위에 있는 것을 모두 치우고 위에서 내려다본다
     # 잠든 상자의 도형도 옮겨야 하므로 여기서부터는 잠자기 옵션을 끈다 (켜 두면 위치를 다시 계산하지 않는다)

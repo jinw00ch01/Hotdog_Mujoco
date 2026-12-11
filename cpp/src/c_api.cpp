@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "hotdog/mission.hpp"
+#include "hotdog/scout.hpp"
 #include "hotdog/water.hpp"
 
 using namespace hotdog;
@@ -16,6 +17,12 @@ struct hd_mission {
 struct hd_water {
   WaterJet jet;
   explicit hd_water(const WaterParams& p) : jet(p) {}
+};
+
+struct hd_scout {
+  Scout scout;
+  std::vector<ScoutDetection> det;
+  explicit hd_scout(const ScoutConfig& c) : scout(c) {}
 };
 
 namespace {
@@ -63,6 +70,12 @@ int hd_sizeof(int which) {
     case 6: return sizeof(hd_viewpoint);
     case 7: return sizeof(hd_water_config);
     case 8: return sizeof(hd_water_stats);
+    case 9: return sizeof(hd_scout_config);
+    case 10: return sizeof(hd_scout_detection);
+    case 11: return sizeof(hd_scout_input);
+    case 12: return sizeof(hd_scout_output);
+    case 13: return sizeof(hd_sighting);
+    case 14: return sizeof(hd_floor_summary);
     default: return 0;
   }
 }
@@ -327,5 +340,123 @@ void hd_water_get_stats(hd_water* w, hd_water_stats* out) {
 }
 
 void hd_water_clear(hd_water* w) { w->jet.clear(); }
+
+void hd_scout_default_config(hd_scout_config* c) {
+  const ScoutConfig d;
+  c->floors = d.floors;
+  c->confirm = d.confirm;
+  c->floor_height = d.floor_height;
+  c->size_x = d.size_x;
+  c->size_y = d.size_y;
+  c->standoff = d.standoff;
+  c->column = d.column;
+  c->low = d.low;
+  c->above_top = d.above_top;
+  c->roof_height = d.roof_height;
+  c->roof_hover = d.roof_hover;
+  c->scan_speed = d.scan_speed;
+  c->transit_speed = d.transit_speed;
+  c->watch_distance = d.watch_distance;
+  c->reach = d.reach;
+  c->fire_merge = d.fire_merge;
+  c->person_merge = d.person_merge;
+  c->smoke_merge = d.smoke_merge;
+  c->plume_merge = d.plume_merge;
+}
+
+hd_scout* hd_scout_create(const hd_scout_config* c) {
+  ScoutConfig d;
+  d.floors = c->floors;
+  d.confirm = c->confirm;
+  d.floor_height = c->floor_height;
+  d.size_x = c->size_x;
+  d.size_y = c->size_y;
+  d.standoff = c->standoff;
+  d.column = c->column;
+  d.low = c->low;
+  d.above_top = c->above_top;
+  d.roof_height = c->roof_height;
+  d.roof_hover = c->roof_hover;
+  d.scan_speed = c->scan_speed;
+  d.transit_speed = c->transit_speed;
+  d.watch_distance = c->watch_distance;
+  d.reach = c->reach;
+  d.fire_merge = c->fire_merge;
+  d.person_merge = c->person_merge;
+  d.smoke_merge = c->smoke_merge;
+  d.plume_merge = c->plume_merge;
+  return new hd_scout(d);
+}
+
+void hd_scout_destroy(hd_scout* s) { delete s; }
+
+void hd_scout_start(hd_scout* s, double pad_x, double pad_y, double time) { s->scout.start({pad_x, pad_y}, time); }
+
+void hd_scout_step(hd_scout* s, const hd_scout_input* in, hd_scout_output* out) {
+  s->det.clear();
+  for (int i = 0; i < in->n_det; ++i) {
+    const hd_scout_detection& d = in->det[i];
+    ScoutDetection sd;
+    sd.kind = static_cast<Kind>(d.kind);
+    sd.x = d.x, sd.y = d.y, sd.z = d.z, sd.size = d.size;
+    sd.floor = d.floor;
+    sd.outside = d.outside != 0;
+    s->det.push_back(sd);
+  }
+  ScoutInput si;
+  si.time = in->time;
+  si.x = in->x, si.y = in->y, si.z = in->z;
+  si.det = s->det.data();
+  si.n_det = static_cast<int>(s->det.size());
+  si.det_fresh = in->det_fresh != 0;
+  const ScoutOutput o = s->scout.step(si);
+  out->x = o.x, out->y = o.y, out->z = o.z;
+  out->yaw = o.yaw;
+  out->speed = o.speed;
+  out->progress = o.progress;
+  out->state = static_cast<int32_t>(o.state);
+  out->leg = o.leg;
+}
+
+int hd_scout_sightings(hd_scout* s, hd_sighting* out, int max) {
+  const auto& all = s->scout.sightings();
+  const int n = std::min(static_cast<int>(all.size()), max);
+  for (int i = 0; i < n; ++i) {
+    const Sighting& g = all[static_cast<std::size_t>(i)];
+    out[i] = {g.id, static_cast<int32_t>(g.kind), g.floor, g.outside ? 1 : 0, g.frames, g.confirmed ? 1 : 0,
+              g.x, g.y, g.z, g.size, g.first_seen, g.last_seen};
+  }
+  return n;
+}
+
+int hd_scout_fire_floors(hd_scout* s, int32_t* out, int max) {
+  const std::vector<int> floors = s->scout.fire_floors();
+  const int n = std::min(static_cast<int>(floors.size()), max);
+  for (int i = 0; i < n; ++i) out[i] = floors[static_cast<std::size_t>(i)];
+  return n;
+}
+
+int hd_scout_summary(hd_scout* s, hd_floor_summary* out, int max) {
+  const std::vector<FloorSummary> all = s->scout.summary();
+  const int n = std::min(static_cast<int>(all.size()), max);
+  for (int i = 0; i < n; ++i) {
+    const FloorSummary& f = all[static_cast<std::size_t>(i)];
+    out[i] = {f.floor, f.fires, f.smokes, f.people, f.plumes, 0};
+  }
+  return n;
+}
+
+int hd_scout_poll_event(hd_scout* s, hd_event* out) {
+  ScoutEvent e;
+  if (!s->scout.poll_event(e)) return 0;
+  out->type = static_cast<int32_t>(e.type);
+  out->floor = e.floor;
+  out->id = e.id;
+  out->reserved = 0;
+  out->x = e.x;
+  out->y = e.y;
+  out->time = e.time;
+  return 1;
+}
 
 }  // extern "C"
