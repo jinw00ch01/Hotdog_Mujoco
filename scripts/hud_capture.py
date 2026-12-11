@@ -112,7 +112,8 @@ async def run(args) -> int:
                      "-i", "-", "-vf", f"scale={w - w % 2}:{h - h % 2}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                      "-crf", str(args.crf), str(args.video)], stdin=subprocess.PIPE)
                 actions = sorted((float(t), code) for t, code in (a.split(":", 1) for a in args.at or []))
-                times = []
+                later = sorted((float(t), code) for t, code in (a.split(":", 1) for a in args.after or []))
+                times, shown = [], []
                 if args.start:
                     await js("fetch('/api/command', {method: 'POST', headers: {'Content-Type': 'application/json'}, "
                              "body: JSON.stringify({command: 'start'})}).then(r => r.status)")
@@ -121,14 +122,18 @@ async def run(args) -> int:
                 while True:
                     now = time.monotonic() - t0
                     sim = await js("typeof S !== 'undefined' && S.m ? S.m.t : -1")
+                    unit = await js("typeof S !== 'undefined' ? S.unit : ''")
                     while actions and sim >= actions[0][0]:
                         await js(actions.pop(0)[1])
+                    while later and now >= later[0][0]:
+                        await js(later.pop(0)[1])
                     shot = await call("Page.captureScreenshot", format="jpeg", quality=args.quality)
                     jpeg = base64.b64decode(shot["data"])
                     due = int(now * args.fps) + 1                   # 지금까지 들어가 있어야 할 장면 수
                     for _ in range(max(due - written, 1)):
                         ffmpeg.stdin.write(jpeg)
                         times.append(sim)
+                        shown.append(unit)
                         written += 1
                     if done_at is None:
                         if (args.duration and now >= args.duration) or (
@@ -146,7 +151,7 @@ async def run(args) -> int:
                 ffmpeg.wait()
                 ffmpeg = None
                 if args.times:
-                    Path(args.times).write_text(json.dumps({"fps": args.fps, "sim": times}))
+                    Path(args.times).write_text(json.dumps({"fps": args.fps, "sim": times, "unit": shown}))
                 print(f"영상: {args.video}  ({written}장, {written / args.fps:.1f} 초, 초당 {args.fps:g}장)")
         return 0
     finally:
@@ -178,6 +183,8 @@ def main():
     ap.add_argument("--duration", type=float, default=0.0, help="녹화 길이 (초). --until 대신")
     ap.add_argument("--tail", type=float, default=2.0, help="끝나는 조건이 맞은 뒤 더 찍는 시간 (초)")
     ap.add_argument("--at", action="append", metavar="T:JS", help="모의 시간 T 초에 실행할 자바스크립트 (여러 번)")
+    ap.add_argument("--after", action="append", metavar="S:JS",
+                    help="녹화를 시작하고 S 초 뒤에 실행할 자바스크립트 (여러 번). 단추 누르기, 보는 대상 바꾸기")
     ap.add_argument("--times", type=Path, help="영상의 장면마다 모의 시간을 적어 둘 JSON 파일")
     ap.add_argument("--fps", type=float, default=10.0)
     ap.add_argument("--quality", type=int, default=90, help="화면을 찍는 JPEG 품질")
