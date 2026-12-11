@@ -346,6 +346,9 @@ class HOTDOG_API Mission {
   bool ext_seen_ = false;
   bool ext_stairs_ = false;        // 지금 끄는 불이 계단의 불인가 (끝나면 계단 올려다보기로 돌아간다)
   int ext_missing_ = 0;
+  int restand_fire_ = -1;          // 물을 오래 쏘고도 못 꺼서 자리를 옮긴 불 (그 불은 온전히 보이는 자리만 고른다)
+  int restand_count_ = 0;          // 그 불 때문에 자리를 옮기려 한 횟수
+  Vec2 restand_pos_;               // 마지막으로 물이 닿지 않았던 자리
 
   Vec2 stuck_pos_;
   double stuck_yaw_ = 0.0, stuck_t0_ = 0.0, recover_until_ = 0.0;

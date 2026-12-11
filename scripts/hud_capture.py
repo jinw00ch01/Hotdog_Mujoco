@@ -2,12 +2,14 @@
 """웹 HUD 화면을 그림이나 영상으로 남긴다 (헤드리스 크롬을 DevTools 프로토콜로 부린다).
 
     .venv/bin/python scripts/hud_capture.py --out hud.png                       # 지금 화면 한 장
-    .venv/bin/python scripts/hud_capture.py --out fire.png \\
-        --when "m => m.status && m.status.state === 4 && m.cannon.spray"        # 물을 쏘는 순간에 한 장
+    .venv/bin/python scripts/hud_capture.py --out fire.png --unit hotdog1 \\
+        --when "m => m.units.hotdog1.status.state === 4 && m.units.hotdog1.cannon.spray"   # Hotdog1 이 물을 쏘는 순간
     .venv/bin/python scripts/hud_capture.py --video hud.mp4 --start \\
-        --until "m => m.status && m.status.state === 7"                         # 임무 시작부터 끝까지 영상
+        --until "m => Object.values(m.units).every(u => u.kind !== 'robot' || u.status.state === 7)"   # 시작부터 끝까지
 
-HUD 가 떠 있어야 한다 (scripts/ros_up.sh). --start 는 autostart:=false 로 띄운 임무를 녹화가 시작된 뒤에 시작시킨다.
+HUD 가 떠 있어야 한다 (scripts/ros_up.sh). --unit 은 처음에 볼 대상(drone, hotdog1, hotdog2)이다.
+--start 는 autostart:=false 로 띄운 임무를 녹화가 시작된 뒤에 시작시킨다 (HUD 의 "임무 개시" 와 같다).
+HUD 상태 m 의 모양은 ros2/hotdog_hud/hotdog_hud/hud_node.py 의 snapshot 에 있다 (m.units.<대상>.pose · status …).
 영상은 실제 시간에 맞춰 찍는다: 화면을 찍는 것이 늦어지면 앞 장면을 되풀이해 넣어서 영상의 1초가 실제 1초가 되게 한다.
 --times 를 주면 영상의 장면마다 그때의 모의 시간을 적어 둔다 (나중에 모의 시간으로 잘라 붙이려고).
 
@@ -85,8 +87,8 @@ async def run(args) -> int:
             await call("Emulation.setDeviceMetricsOverride", width=args.width, height=args.height,
                        deviceScaleFactor=args.scale, mobile=False)
             await call("Page.enable")
-            await call("Page.navigate", url=args.url)
-            if not await wait_for("m => m.sim && m.pose", args.timeout):
+            await call("Page.navigate", url=args.url + (f"#{args.unit}" if args.unit else ""))
+            if not await wait_for("m => m.sim && Object.values(m.units).some(u => u.pose)", args.timeout):
                 print(f"{args.url} 의 HUD 가 시뮬레이터의 상태를 받지 못했습니다.")
                 return 1
             await asyncio.sleep(args.wait)
@@ -162,6 +164,7 @@ async def run(args) -> int:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://127.0.0.1:8080/", help="HUD 주소")
+    ap.add_argument("--unit", help="처음에 볼 대상: drone, hotdog1, hotdog2 (기본은 드론)")
     ap.add_argument("--out", type=Path, help="그림 파일 (png)")
     ap.add_argument("--video", type=Path, help="영상 파일 (mp4)")
     ap.add_argument("--width", type=int, default=1600)

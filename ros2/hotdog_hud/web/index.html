@@ -12,20 +12,22 @@
     <span class="logo" aria-hidden="true"></span>
     <div>
       <h1>HOTDOG 관제</h1>
-      <p>소방 사족보행 로봇 · ROS 2</p>
+      <p>드론 · 소방 사족보행 로봇 · ROS 2</p>
     </div>
   </div>
+  <div id="units" class="units" role="tablist" aria-label="보는 대상"></div>
   <div class="mission">
     <span id="state" class="state s-off">연결 중</span>
     <div class="kv"><span>층</span><b id="floor">–</b></div>
     <div class="kv"><span>모의 시간</span><b id="clock">00:00</b></div>
-    <div class="kv"><span>걸은 거리</span><b id="dist">0 m</b></div>
+    <div class="kv"><span id="dist-label">걸은 거리</span><b id="dist">–</b></div>
     <div class="kv"><span>배속</span><b id="rate">–</b></div>
   </div>
   <div class="actions">
     <span id="link-sim" class="link off">시뮬레이터</span>
-    <span id="link-mission" class="link off">임무 노드</span>
-    <button id="toggle" type="button" disabled>일시정지</button>
+    <span id="link-mission" class="link off">노드</span>
+    <button id="toggle" type="button" disabled title="고른 대상만 출발시키거나 멈춥니다">일시정지</button>
+    <button id="team" type="button" disabled title="드론 정찰부터 로봇 출동까지 모두 시작하거나, 모두 멈춥니다">임무 개시</button>
   </div>
 </header>
 
@@ -35,8 +37,9 @@
       <h2>지도</h2>
       <div id="tabs" class="tabs" role="tablist" aria-label="층"></div>
       <span class="grow"></span>
-      <label class="check"><input type="checkbox" id="follow" checked> 로봇 따라가기</label>
+      <label class="check"><input type="checkbox" id="follow" checked> 따라가기</label>
       <label class="check"><input type="checkbox" id="lidar" checked> 라이다</label>
+      <label class="check" title="드론이 건물 밖에서 본 불 · 연기 · 사람"><input type="checkbox" id="sightings" checked> 드론이 본 것</label>
     </div>
     <div class="map-wrap">
       <canvas id="map"></canvas>
@@ -47,6 +50,7 @@
       <span><i class="dot out"></i>꺼진 불</span>
       <span><i class="dot person"></i>사람</span>
       <span><i class="dot smoke"></i>연기</span>
+      <span><i class="dot seen-mark"></i>드론이 밖에서 본 것</span>
       <span><i class="dot vp"></i>살필 곳</span>
       <span><i class="line path"></i>갈 길</span>
       <span><i class="line trail"></i>지나온 길</span>
@@ -54,26 +58,24 @@
   </section>
 
   <section class="card p-sensors" aria-label="센서">
-    <div class="tile"><span>속도 (m/s)</span><b id="s-speed">–</b></div>
-    <div class="tile"><span>회전 (°/s)</span><b id="s-turn">–</b></div>
-    <div class="tile" title="몸통이 좌우 · 앞뒤로 기운 각도"><span>기울기 좌우 · 앞뒤 (°)</span><b id="s-tilt">–</b></div>
-    <div class="tile" title="라이다가 잰 가장 가까운 것까지의 거리"><span>가까운 장애물 (m)</span><b id="s-near">–</b></div>
-    <div class="tile" title="물대포가 향한 각도: 왼쪽이 +, 위쪽이 +"><span>물대포 좌우 · 위 (°) <em id="s-spray" class="badge">물</em></span><b id="s-cannon">–</b></div>
-    <div class="tile"><span>이 층의 살필 곳</span><b id="s-vp">–</b><div class="bar"><i id="s-vpbar"></i></div></div>
+    <div class="tile"><span id="l-0">속도 (m/s)</span><b id="s-0">–</b></div>
+    <div class="tile"><span id="l-1">회전 (°/s)</span><b id="s-1">–</b></div>
+    <div class="tile"><span id="l-2">기울기 좌우 · 앞뒤 (°)</span><b id="s-2">–</b></div>
+    <div class="tile"><span id="l-3">가까운 장애물 (m)</span><b id="s-3">–</b></div>
+    <div class="tile"><span><i id="l-4">물대포 좌우 · 위 (°)</i> <em id="s-spray" class="badge">물</em></span><b id="s-4">–</b></div>
+    <div class="tile"><span id="l-5">이 층의 살필 곳</span><b id="s-5">–</b><div class="bar"><i id="s-bar"></i></div></div>
   </section>
 
   <section class="card p-camera" aria-label="카메라">
     <div class="card-head">
       <h2>카메라</h2>
-      <div class="seg" role="tablist" aria-label="카메라 고르기">
-        <button type="button" data-cam="body" class="on">Body</button>
-        <button type="button" data-cam="chase">추적</button>
-      </div>
+      <b id="cam-unit" class="tag"></b>
+      <div id="cams" class="seg" role="tablist" aria-label="카메라 고르기"></div>
       <span class="grow"></span>
       <label class="check"><input type="checkbox" id="boxes" checked> 감지 상자</label>
     </div>
     <div class="view">
-      <img id="cam" alt="로봇 카메라 영상" hidden>
+      <img id="cam" alt="고른 대상의 카메라 영상" hidden>
       <canvas id="overlay"></canvas>
       <div id="nocam" class="empty">카메라 영상을 기다리는 중</div>
       <div id="seen" class="seen"></div>
@@ -84,6 +86,7 @@
     <div class="card-head">
       <h2>알림</h2>
       <span class="grow"></span>
+      <label class="check"><input type="checkbox" id="mine"> 고른 대상만</label>
       <span id="alert-count" class="muted">0건</span>
     </div>
     <ol id="alerts" class="feed"></ol>
@@ -104,7 +107,9 @@
       <small id="t-note"></small>
     </div>
     <h3>층별</h3>
+    <p id="plan" class="plan">아직 층을 나누지 않았습니다</p>
     <div id="floors" class="floors"></div>
+    <p class="note">점은 로봇이 안에서 찾은 것, 숫자는 드론이 밖에서 본 것입니다.</p>
     <p id="truth" class="truth"></p>
   </section>
 </main>

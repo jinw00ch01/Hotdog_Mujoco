@@ -1,4 +1,9 @@
-"""Hotdog 전체를 ROS 2 로 띄운다: 시뮬레이터(파이썬, MuJoCo) + 임무 노드(C++) + 웹 HUD.
+"""Hotdog 전체를 ROS 2 로 띄운다: 시뮬레이터(파이썬, MuJoCo) + 로봇마다 임무 노드(C++) + 정찰 · 배정 노드(C++) + 웹 HUD.
+
+    /hotdog1/hotdog_mission, /hotdog2/hotdog_mission    로봇마다의 임무 상태기계 (네임스페이스 hotdog1, hotdog2)
+    /hotdog_scout                                       드론 정찰과 층 나누기
+    /hotdog_hud                                         웹 HUD
+    hotdog_sim                                          시뮬레이터 (저장소의 가상환경으로 돈다)
 
     ros2 launch hotdog_mission hotdog.launch.py repo:=/path/to/Hotdog_Mujoco
 
@@ -10,10 +15,44 @@ import os
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, Shutdown
-from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
+
+
+def truthy(text: str) -> bool:
+    return text.strip().lower() in ("true", "1", "yes", "on")
+
+
+def nodes(context):
+    """로봇 수만큼의 임무 노드와 정찰 · 배정 노드, HUD."""
+    value = lambda name: LaunchConfiguration(name).perform(context)
+    robots = max(1, int(value("robots")))
+    scout = truthy(value("scout")) and value("scenario") == "random"      # 모든 층에 불이 난 시나리오에는 정찰이 없다
+    out = []
+    for i in range(robots):
+        out.append(Node(
+            package="hotdog_mission", executable="mission_node", name="hotdog_mission", namespace=f"hotdog{i + 1}",
+            output="screen",
+            parameters=[{
+                "robot_id": i,
+                "peers": [f"/hotdog{j + 1}" for j in range(robots) if j != i] or [""],
+                "top_floor": int(value("top_floor")),
+                "return_home": truthy(value("return_home")),
+                "autostart": False,          # 출발은 정찰 · 배정 노드가 시킨다
+            }]))
+    out.append(Node(
+        package="hotdog_mission", executable="scout_node", name="hotdog_scout", output="screen",
+        parameters=[{
+            "robots": robots,
+            "top_floor": int(value("top_floor")),
+            "autostart": truthy(value("autostart")),
+            "scout": scout,
+        }]))
+    if truthy(value("hud")):
+        out.append(Node(
+            package="hotdog_hud", executable="hud", name="hotdog_hud", output="screen",
+            parameters=[{"host": value("hud_host"), "port": int(value("hud_port")), "robots": robots}]))
+    return out
 
 
 def sim_process(context):
@@ -25,13 +64,17 @@ def sim_process(context):
             raise RuntimeError(f"{path} 가 없습니다. repo:=<Hotdog_Mujoco 저장소> 를 확인하세요.")
     value = lambda name: LaunchConfiguration(name).perform(context)
     cmd = [python, script, "--floors", value("top_floor"), "--detector", value("detector"), "--rate", value("rate"),
-           "--scenario", value("scenario")]
+           "--scenario", value("scenario"), "--robots", value("robots")]
+    if not truthy(value("scout")):
+        cmd.append("--no-scout")
+    if not truthy(value("movers")):
+        cmd.append("--no-movers")
     if value("seed"):
         cmd += ["--seed", value("seed")]
     if value("return_home").lower() in ("false", "0"):
         cmd.append("--no-return")
     if value("camera").lower() in ("false", "0"):
-        cmd += ["--no-camera", "--no-chase"]
+        cmd.append("--no-camera")
     if value("exit_when_done").lower() in ("true", "1"):
         cmd.append("--exit-when-done")
     if value("result"):
@@ -46,8 +89,12 @@ def generate_launch_description():
                               description="Hotdog_Mujoco 저장소가 있는 곳"),
         DeclareLaunchArgument("top_floor", default_value="0", description="이 층까지 수색 (0 이면 꼭대기까지)"),
         DeclareLaunchArgument("return_home", default_value="true", description="다 끝나면 출입구로 돌아온다"),
+        DeclareLaunchArgument("robots", default_value="2", description="Go2 의 수 (1 또는 2)"),
+        DeclareLaunchArgument("scout", default_value="true",
+                              description="드론이 먼저 정찰해서 화재 층을 알려 준다. false 면 로봇들이 화재 층을 미리 안다"),
+        DeclareLaunchArgument("movers", default_value="true", description="움직이는 사람을 둔다"),
         DeclareLaunchArgument("autostart", default_value="true",
-                              description="바로 시작한다. false 면 HUD 의 '임무 시작' 단추를 기다린다"),
+                              description="바로 시작한다 (드론 정찰 → 로봇 출동). false 면 HUD 의 '임무 개시' 단추를 기다린다"),
         DeclareLaunchArgument("detector", default_value="camera", description="camera 또는 truth"),
         DeclareLaunchArgument("scenario", default_value="random",
                               description="random: 2~3개 층에 불. all: 모든 층에 불이 두세 곳씩"),
@@ -59,17 +106,6 @@ def generate_launch_description():
         DeclareLaunchArgument("hud_port", default_value="8080", description="HUD 포트"),
         DeclareLaunchArgument("exit_when_done", default_value="false", description="임무가 끝나면 모두 내린다"),
         DeclareLaunchArgument("result", default_value="", description="끝났을 때 결과 요약(JSON)을 적을 파일"),
-        Node(package="hotdog_mission", executable="mission_node", name="hotdog_mission", output="screen",
-             parameters=[{
-                 "top_floor": ParameterValue(LaunchConfiguration("top_floor"), value_type=int),
-                 "return_home": ParameterValue(LaunchConfiguration("return_home"), value_type=bool),
-                 "autostart": ParameterValue(LaunchConfiguration("autostart"), value_type=bool),
-             }]),
-        Node(package="hotdog_hud", executable="hud", name="hotdog_hud", output="screen",
-             condition=IfCondition(LaunchConfiguration("hud")),
-             parameters=[{
-                 "host": LaunchConfiguration("hud_host"),
-                 "port": ParameterValue(LaunchConfiguration("hud_port"), value_type=int),
-             }]),
+        OpaqueFunction(function=nodes),
         OpaqueFunction(function=sim_process),
     ])

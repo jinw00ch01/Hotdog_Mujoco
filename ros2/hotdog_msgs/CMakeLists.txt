@@ -18,6 +18,11 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Building.msg"
   "msg/Person.msg"
   "msg/PersonArray.msg"
+  "msg/PeerState.msg"
+  "msg/TeamPlan.msg"
+  "msg/DroneGoal.msg"
+  "msg/ScoutSighting.msg"
+  "msg/ScoutStatus.msg"
   DEPENDENCIES builtin_interfaces geometry_msgs std_msgs
 )
 

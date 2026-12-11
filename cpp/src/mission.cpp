@@ -12,6 +12,8 @@ constexpr double kViewpointReach = 0.30;
 constexpr double kStairFootReach = 0.15;
 constexpr double kStairReach = 0.25;       // 계단 경로의 점에 닿았다고 보는 거리 (m)
 constexpr double kStandReach = 0.25;
+constexpr double kRestandTime = 18.0;   // 물을 이만큼 쏘고도 불이 그대로 보이면 자리를 옮긴다 (큰불도 12초쯤이면 꺼진다)
+constexpr int kRestands = 2;            // 불 하나에 자리를 옮겨 보는 횟수
 constexpr double kFrontEnter = 0.6;        // 계단 앞 구역의 이만큼 밖에서 차지를 얻는다 (못 얻으면 여기서 기다린다) (m)
 constexpr double kFrontLeave = 0.9;        // 이만큼 밖으로 나가면 차지를 놓는다 (m)
 constexpr double kWalkingSpeed = 0.25;     // 사람이 이보다 빠르면 걷고 있는 것으로 본다 (m/s)
@@ -133,6 +135,8 @@ void Mission::start(int floor, Vec2 pos, double time) {
   objects_.clear();
   events_.clear();
   target_ = -1;
+  restand_fire_ = -1;
+  restand_count_ = 0;
   recover_count_ = 0;
   stairs_pause_until_ = 0.0;           // 시뮬레이터가 다시 떠서 시간이 0 으로 돌아와도 서 있지 않게
   paused_ = false;
@@ -616,6 +620,7 @@ bool Mission::pick_standoff_in(const GridMap& map, const Object& fire, Vec2& out
   double best = 1e18;
   bool found = false;
   const double radii[] = {0.0, 0.4, -0.4, 0.8, -0.7};
+  const bool whole = restand_fire_ == fire.id && restand_count_ > 0;
   for (double dr : radii) {
     const double r = cfg_.standoff + dr;
     if (r < fire.size + cfg_.fire_margin + cfg_.robot_radius + 0.1) continue;
@@ -630,6 +635,13 @@ bool Mission::pick_standoff_in(const GridMap& map, const Object& fire, Vec2& out
       double score = fl.cost[idx] + 2.0 * std::fabs(dr);
       if (!map.open(p, fire.pos, fire.size + 0.15)) score += 6.0;  // 낮은 가구 너머로는 불 밑동이 가린다
       if (avoid_ && dist(p, avoid_pos_) < 1.0) score += 50.0;     // 방금 불이 안 보였던 자리는 피한다
+      if (whole) {
+        // 물이 닿지 않아 자리를 옮기는 불이다: 그 자리 둘레는 피하고, 불의 양쪽 끝까지 보이는 자리를 먼저 고른다
+        if (dist(p, restand_pos_) < 1.0) score += 50.0;
+        const Vec2 d = fire.pos - p;
+        const Vec2 side = Vec2{-d.y, d.x} * (0.6 * fire.size / std::max(norm(d), 1e-6));
+        if (!map.sight(p, fire.pos + side, 0.15) || !map.sight(p, fire.pos - side, 0.15)) score += 20.0;
+      }
       if (score < best) {
         best = score;
         out = p;
@@ -743,6 +755,26 @@ Command Mission::do_extinguish(const Input& in, Output& out) {
       avoid_ = false;
     }
     return {};
+  }
+  // 물을 오래 쏘는데도 불이 그대로 보인다: 물이 불에 제대로 닿지 않는 자리다. 문설주 너머로 불의 한쪽만 보고 멈추면
+  // 보이는 쪽만 겨누게 되고 물은 문설주에 맞는다. 불이 온전히 보이는 다른 자리를 골라 옮긴다 (못 고르면 그대로 쏜다).
+  if (ext_seen_ && !fire->stairs && now_ - ext_t0_ > kRestandTime) {
+    if (restand_fire_ != fire->id) {
+      restand_fire_ = fire->id;
+      restand_count_ = 0;
+    }
+    if (restand_count_ < kRestands) {
+      ++restand_count_;
+      restand_pos_ = pos_;
+      Vec2 stand;
+      if (pick_standoff(*fire, stand) && dist(stand, pos_) > 2.0 * kStandReach && go_to(stand, kStandReach)) {
+        state_ = State::Approach;
+        have_goal_ = true;
+        replan_ = false;
+        return {};
+      }
+      restand_count_ = kRestands;                        // 옮길 자리가 없다: 여기서 끝까지 쏜다
+    }
   }
   if (now_ - ext_t0_ > cfg_.extinguish_timeout) {
     give_up(*fire);
