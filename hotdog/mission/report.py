@@ -61,7 +61,7 @@ def draw_map(runner, floors: list[int] | None = None, columns: int = 2, scale: i
     빨강 원: 불 (속이 빈 것은 꺼진 불), 파랑 원: 사람 (속이 찬 것은 찾은 사람), 초록 고리: 둘러본 곳.
     길의 색: 파랑 수색, 주황 불로 접근, 빨강 소화, 보라 계단으로 가는 길과 계단, 회색 복귀.
     """
-    floors = floors or list(range(1, int(runner.core.config.top_floor) + 1))
+    floors = floors or list(getattr(runner, "targets", None) or range(1, int(runner.core.config.top_floor) + 1))
     tiles = [draw_floor(runner, f, scale) for f in floors]
     w, h = tiles[0].size
     columns = min(columns, len(tiles))
@@ -80,7 +80,8 @@ def print_summary(s: dict, wall: float) -> None:
           f" (포기 {s['fires_gave_up']}, 꺼졌다고 잘못 판단 {s['fires_wrongly_believed_out']},"
           f" 헛것이나 두 번 센 것 {s['fires_extra']}, 위치 오차 평균 {s['fire_position_error']:.2f} m)")
     print(f"  사람: {s['people_total']}명 가운데 {s['people_found']}명 발견"
-          f" (헛것이나 두 번 센 것 {s['people_extra']}, 위치 오차 평균 {s['person_position_error']:.2f} m)")
+          f" (헛것이나 두 번 센 것 {s['people_extra']}, 위치 오차 평균 {s['person_position_error']:.2f} m)"
+          + (f", 지나가는 층에서 더 본 사람 {s['people_passing']}명" if s.get("people_passing") else ""))
     print(f"  연기: {s['smokes_total']}곳 가운데 {s['smokes_found']}곳 발견 (두 번 센 것 {s['smokes_extra']})")
     print(f"  수색을 마친 층 {s['floors_done']}, 건너뛴 살필 곳 {s['viewpoints_skipped']}, 묶여서 물러난 횟수 {s['stuck']},"
           f" 계단에서 굳어 잠깐 선 횟수 {s.get('stairs_stalls', 0)}")

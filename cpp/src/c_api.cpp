@@ -112,6 +112,14 @@ void hd_mission_set_stairs(hd_mission* m, const double* xy) {
   m->mission.set_stairs({xy[0], xy[1]}, {xy[2], xy[3]}, {xy[4], xy[5]}, {xy[6], xy[7]});
 }
 
+void hd_mission_set_stair_zone(hd_mission* m, const double* box) {
+  m->mission.set_stair_zone({box[0], box[1]}, {box[2], box[3]});
+}
+
+void hd_mission_set_targets(hd_mission* m, const int32_t* floors, int n) {
+  m->mission.set_targets(std::vector<int>(floors, floors + std::max(n, 0)));
+}
+
 void hd_mission_set_home(hd_mission* m, double x, double y) { m->mission.set_home({x, y}); }
 
 void hd_mission_start(hd_mission* m, int floor, double x, double y, double time) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace hotdog {
 
@@ -18,6 +19,11 @@ double association_radius(Kind kind) {
     case Kind::Person: return 2.0;          // 누운 사람은 일부만 보이면 중심 어림이 1 m 가까이 어긋난다
     default: return 3.5;                    // 연기는 넓게 퍼져 있고 일부만 보여서 중심 어림이 크게 흔들린다
   }
+}
+
+// 같은 불로 볼 거리. 큰불은 불꽃이 넓게 퍼져 있어서, 일부만 보이면 중심 어림이 불 크기만큼 어긋난다
+double fire_radius(double size_a, double size_b) {
+  return std::max(association_radius(Kind::Fire), 1.2 * std::max(size_a, size_b));
 }
 
 EventType found_event(Kind kind) {
@@ -48,6 +54,28 @@ void Mission::set_stairs(Vec2 a_foot, Vec2 a_top, Vec2 b_top, Vec2 b_foot) {
   b_top_ = b_top;
   b_foot_ = b_foot;
 }
+
+void Mission::set_stair_zone(Vec2 lo, Vec2 hi) {
+  zone_lo_ = lo;
+  zone_hi_ = hi;
+  have_zone_ = true;
+}
+
+void Mission::set_targets(std::vector<int> floors) {
+  std::sort(floors.begin(), floors.end());
+  floors.erase(std::unique(floors.begin(), floors.end()), floors.end());
+  targets_ = std::move(floors);
+}
+
+bool Mission::in_stair_zone(Vec2 p) const {
+  return have_zone_ && p.x >= zone_lo_.x && p.x <= zone_hi_.x && p.y >= zone_lo_.y && p.y <= zone_hi_.y;
+}
+
+bool Mission::is_target(int floor) const {
+  return std::find(plan_floors_.begin(), plan_floors_.end(), floor) != plan_floors_.end();
+}
+
+int Mission::last_target() const { return plan_floors_.empty() ? 0 : plan_floors_.back(); }
 
 const GridMap* Mission::map(int floor) const {
   auto it = floors_.find(floor);
@@ -111,6 +139,14 @@ void Mission::start(int floor, Vec2 pos, double time) {
     fd.ordered = false;
     for (Viewpoint& v : fd.vps) v.state = 0;
   }
+  plan_floors_.clear();
+  if (targets_.empty()) {
+    for (int f = floor_; f <= cfg_.top_floor; ++f) plan_floors_.push_back(f);
+  } else {
+    for (int f : targets_) {
+      if (f >= floor_ && f <= cfg_.floors) plan_floors_.push_back(f);
+    }
+  }
   emit(EventType::MissionStart, floor_, 0, pos_);
   enter_floor();
 }
@@ -144,11 +180,12 @@ Object* Mission::find(int id) {
 
 Object* Mission::associate(const Detection& d) {
   Object* best = nullptr;
-  double best_d = association_radius(d.kind);
+  double best_d = 1e9;
   for (Object& o : objects_) {
     if (o.kind != d.kind || o.floor != floor_) continue;
+    const double radius = d.kind == Kind::Fire ? fire_radius(o.size, d.size) : association_radius(d.kind);
     const double dd = dist(o.pos, {d.x, d.y});
-    if (dd < best_d) {
+    if (dd < radius && dd < best_d) {
       best_d = dd;
       best = &o;
     }
@@ -156,8 +193,47 @@ Object* Mission::associate(const Detection& d) {
   return best;
 }
 
+// 큰불을 문틈이나 가구 너머로 양쪽에서 일부씩만 보면 중심 어림이 불 지름만큼 떨어져서 둘로 세게 된다.
+// 더 온전히 보여 크기와 위치 어림이 다듬어지고 나서 서로 같은 불로 볼 거리 안에 들어오면 하나로 합친다.
+// 남는 쪽은 지금 끄고 있는 것, 아니면 타고 있다고 아는 것(그다음은 껐다고 아는 것: 다시 보이면 되살아난다),
+// 아니면 먼저 본 것이다. 그래서 합치고도 하던 일이 이어지고, 헛짚은 쪽에서 포기한 기록은 남지 않는다.
+void Mission::merge_fires(int id) {
+  for (bool again = true; again;) {
+    again = false;
+    Object* a = find(id);
+    if (a == nullptr || a->kind != Kind::Fire) return;
+    for (Object& b : objects_) {
+      if (b.id == a->id || b.kind != Kind::Fire || b.floor != a->floor || b.stairs != a->stairs) continue;
+      if (dist(a->pos, b.pos) >= fire_radius(a->size, b.size)) continue;
+      auto rank = [&](const Object& o) {
+        const int alive = o.status == Status::Active ? 2 : o.status == Status::Extinguished ? 1 : 0;
+        return std::make_tuple(o.id == target_, alive, -o.id);
+      };
+      Object& keep = rank(*a) >= rank(b) ? *a : b;
+      Object& drop = &keep == a ? b : *a;
+      if (drop.size > keep.size) {                       // 더 온전히 본 쪽의 위치와 크기를 믿는다
+        keep.pos = drop.pos;
+        keep.z = drop.z;
+        keep.size = drop.size;
+      }
+      keep.hits = std::max(keep.hits, drop.hits);
+      keep.first_seen = std::min(keep.first_seen, drop.first_seen);
+      keep.last_seen = std::max(keep.last_seen, drop.last_seen);
+      clear_keepout(drop);
+      if (keep.status != Status::Extinguished) set_keepout(keep);
+      emit(EventType::FireMerged, drop.floor, drop.id, keep.pos);
+      const int gone = drop.id;
+      id = keep.id;
+      objects_.erase(std::remove_if(objects_.begin(), objects_.end(), [gone](const Object& o) { return o.id == gone; }),
+                     objects_.end());
+      again = true;                                      // 목록이 바뀌었으니 처음부터 다시 본다
+      break;
+    }
+  }
+}
+
 void Mission::set_keepout(Object& o) {
-  if (o.kind == Kind::Smoke) return;
+  if (o.kind == Kind::Smoke || o.stairs) return;         // 계단실은 지도에서 이미 막힌 곳이다
   GridMap& map = floors_[o.floor].map;
   if (!map.valid()) return;
   if (o.keepout >= 0) map.remove_keepout(o.keepout);
@@ -187,6 +263,7 @@ void Mission::absorb(const Input& in) {
       n.pos = {d.x, d.y};
       n.z = d.z;
       n.size = d.size;
+      n.stairs = in_stair_zone(n.pos);
       n.first_seen = n.last_seen = now_;
       n.hits = 1;
       set_keepout(n);
@@ -194,6 +271,7 @@ void Mission::absorb(const Input& in) {
       emit(found_event(d.kind), floor_, n.id, n.pos);
       continue;
     }
+    const int id = o->id;
     o->last_seen = now_;
     o->hits = std::min(o->hits + 1, 10);                 // 처음 몇 번은 평균을 내며 위치를 다듬는다
     // 크게 보일수록 온전히 본 것이다. 지금까지 가장 온전한 모습이면 크게 믿고, 일부만 보인 것은 조금만 믿는다.
@@ -214,16 +292,25 @@ void Mission::absorb(const Input& in) {
     } else if (o->keepout >= 0 && (dist(o->pos, o->keepout_pos) > 0.25 || o->size > o->keepout_size + 0.1)) {
       set_keepout(*o);                                   // 더 잘 보여서 위치나 크기 어림이 달라졌다
     }
+    if (d.kind == Kind::Fire) merge_fires(id);           // o 는 이 뒤로 쓰지 않는다 (목록에서 빠질 수 있다)
   }
 }
 
 Object* Mission::pick_fire() {
   Object* best = nullptr;
   for (Object& o : objects_) {
-    if (o.kind != Kind::Fire || o.floor != floor_ || o.status != Status::Active) continue;
+    if (o.kind != Kind::Fire || o.floor != floor_ || o.status != Status::Active || o.stairs) continue;
     if (best == nullptr || dist(o.pos, pos_) < dist(best->pos, pos_)) best = &o;
   }
   return best;
+}
+
+// 계단의 불은 다가갈 수 없으므로(계단실은 지도에서 막힌 곳) 계단 앞에서 올려다볼 때만 고른다.
+Object* Mission::pick_stair_fire() {
+  for (Object& o : objects_) {
+    if (o.kind == Kind::Fire && o.floor == floor_ && o.status == Status::Active && o.stairs) return &o;
+  }
+  return nullptr;
 }
 
 // --- 걷기 ----------------------------------------------------------------------
@@ -244,11 +331,18 @@ bool Mission::go_to(Vec2 goal, double reach) {
 }
 
 void Mission::enter_floor() {
+  if (!is_target(floor_)) {              // 지나가는 층: 수색하지 않고 바로 계단으로 간다
+    state_ = State::Stairs;
+    phase_ = kNavFoot;
+    have_goal_ = false;
+    replan_ = false;
+    recover_count_ = 0;
+    return;
+  }
   FloorData& fd = floors_[floor_];
   std::vector<Vec2> pts;
   for (const Viewpoint& v : fd.vps) pts.push_back(v.pos);
-  Vec2 end = a_foot_;
-  if (floor_ >= cfg_.top_floor) end = !cfg_.return_home ? pos_ : (floor_ > 1 ? b_foot_ : home_);
+  const Vec2 end = a_foot_;              // 수색을 마치면 계단 앞으로 가서 계단을 올려다본다
   std::vector<int> unreachable;
   fd.order = visit_order(fd.map, pos_, end, pts, plan_, &unreachable);
   fd.ordered = true;
@@ -265,23 +359,48 @@ void Mission::enter_floor() {
 
 void Mission::finish_floor() {
   FloorData& fd = floors_[floor_];
-  if (!fd.done_emitted) {
+  if (is_target(floor_) && !fd.done_emitted) {
     emit(EventType::FloorDone, floor_, 0, pos_);
     fd.done_emitted = true;
   }
   have_goal_ = false;
-  if (floor_ >= cfg_.top_floor) {
-    if (cfg_.return_home) {
-      begin_return();
-    } else {
-      emit(EventType::MissionDone, floor_, 0, pos_);
-      state_ = State::Done;
-      follower_.clear();
-    }
+  state_ = State::Stairs;                // 더 올라갈 층이 없어도 계단 앞에서 위쪽 계단을 살핀다 (leave_floor)
+  phase_ = kNavFoot;
+}
+
+// 계단 앞에서 위쪽 계단을 다 살폈다: 갈 층이 남았으면 올라가고, 없으면 돌아간다.
+void Mission::leave_floor() {
+  have_goal_ = false;
+  if (floor_ < last_target()) {
+    FollowParams fp;
+    fp.waypoints = true;
+    fp.speed = cfg_.stair_speed;
+    fp.reach = kStairReach;
+    follower_.set_path({a_foot_, a_top_, b_top_, b_foot_}, fp);
+    phase_ = kOnStairs;
+    stairs_t0_ = now_;
+    stuck_pos_ = pos_;
+    stuck_yaw_ = yaw_;
+    stuck_t0_ = now_;
+    emit(EventType::StairsStart, floor_, 0, pos_);
     return;
   }
+  if (cfg_.return_home) {
+    begin_return();
+  } else {
+    emit(EventType::MissionDone, floor_, 0, pos_);
+    state_ = State::Done;
+    follower_.clear();
+  }
+}
+
+void Mission::begin_stair_look() {
   state_ = State::Stairs;
-  phase_ = kNavFoot;
+  phase_ = kStairLook;
+  have_goal_ = false;
+  look_frames_ = 0;
+  look_t0_ = now_;
+  follower_.clear();
 }
 
 void Mission::skip_viewpoint() {
@@ -298,6 +417,10 @@ Command Mission::do_search() {
   FloorData& fd = floors_[floor_];
   if (Object* fire = pick_fire()) {
     begin_approach(*fire);
+    return {};
+  }
+  if (!is_target(floor_)) {              // 지나가는 층에서 우연히 본 불을 끄고 난 뒤: 수색은 하지 않고 계단으로
+    finish_floor();
     return {};
   }
   if (!have_goal_) {
@@ -436,6 +559,7 @@ void Mission::begin_extinguish(Object& fire) {
   state_ = State::Extinguish;
   ext_t0_ = now_;
   ext_seen_ = false;
+  ext_stairs_ = fire.stairs;
   ext_missing_ = 0;
   recover_count_ = 0;
   follower_.clear();
@@ -445,8 +569,12 @@ void Mission::begin_extinguish(Object& fire) {
 Command Mission::do_extinguish(const Input& in, Output& out) {
   Object* fire = find(target_);
   if (fire == nullptr || fire->status != Status::Active) {
-    state_ = State::Search;
-    have_goal_ = false;
+    if (ext_stairs_) {
+      begin_stair_look();
+    } else {
+      state_ = State::Search;
+      have_goal_ = false;
+    }
     return {};
   }
   const Vec2 d = fire->pos - pos_;
@@ -480,7 +608,7 @@ Command Mission::do_extinguish(const Input& in, Output& out) {
   }
   if (!ext_seen_ && now_ - ext_t0_ > cfg_.acquire_time) {
     // 이 자리에서는 불이 보이지 않는다: 다른 자리를 찾는다
-    if (++fire->tries >= 3) {
+    if (fire->stairs || ++fire->tries >= 3) {
       give_up(*fire);
     } else {
       avoid_ = true;
@@ -503,6 +631,10 @@ void Mission::fire_out(Object& fire) {
   clear_keepout(fire);
   emit(EventType::FireOut, fire.floor, fire.id, fire.pos);
   target_ = -1;
+  if (fire.stairs) {                     // 계단 앞에서 껐다: 다시 올려다보고(다른 불이 더 있는지) 올라간다
+    begin_stair_look();
+    return;
+  }
   state_ = State::Search;
   have_goal_ = false;
 }
@@ -511,6 +643,10 @@ void Mission::give_up(Object& fire) {
   fire.status = Status::GaveUp;                          // 접근 금지 구역은 그대로 둔다
   emit(EventType::FireGiveUp, fire.floor, fire.id, fire.pos);
   target_ = -1;
+  if (fire.stairs) {                     // 계단의 불을 끄지 못했다: 임무를 멈추지 않고 그대로 지나간다
+    begin_stair_look();
+    return;
+  }
   state_ = State::Search;
   have_goal_ = false;
 }
@@ -532,17 +668,28 @@ Command Mission::do_stairs() {
       have_goal_ = true;
     }
     const Command cmd = follower_.update(pos_, yaw_);
-    if (follower_.done()) {
-      FollowParams fp;
-      fp.waypoints = true;
-      fp.speed = cfg_.stair_speed;
-      fp.reach = kStairReach;
-      follower_.set_path({a_foot_, a_top_, b_top_, b_foot_}, fp);
-      phase_ = kOnStairs;
-      have_goal_ = false;
-      stairs_t0_ = now_;
-      emit(EventType::StairsStart, floor_, 0, pos_);
+    if (follower_.done()) begin_stair_look();
+    return cmd;
+  }
+  if (phase_ == kStairLook) {
+    // 계단 앞에서 오르는 쪽을 바라보고 선다. 계단참에 불이 보이면 여기서 물을 쏘아 끄고, 없으면 올라간다.
+    if (Object* fire = pick_stair_fire()) {
+      target_ = fire->id;
+      begin_extinguish(*fire);
+      return {};
     }
+    const Vec2 d = a_top_ - pos_;
+    const double err = wrap(std::atan2(d.y, d.x) - yaw_);
+    if (std::fabs(err) < 0.15 && look_frames_ >= cfg_.stair_look_frames) {
+      leave_floor();
+      return {};
+    }
+    if (now_ - look_t0_ > cfg_.stair_look_time) {
+      leave_floor();
+      return {};
+    }
+    Command cmd;
+    cmd.wz = clamp(2.0 * err, -cfg_.turn_rate, cfg_.turn_rate);
     return cmd;
   }
   const Command cmd = stairs_command();
@@ -711,7 +858,13 @@ Output Mission::step(const Input& in) {
     fail();
   }
   if (active && state_ != State::Failed && !paused_) {
-    if (in.det_fresh && !on_stairs()) absorb(in);
+    if (in.det_fresh && !on_stairs()) {
+      absorb(in);
+      if (state_ == State::Stairs && phase_ == kStairLook) {
+        const Vec2 d = a_top_ - pos_;
+        if (std::fabs(wrap(std::atan2(d.y, d.x) - yaw_)) < 0.15) ++look_frames_;
+      }
+    }
     const State before = state_;
     Command cmd;
     switch (state_) {

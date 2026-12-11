@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 TEXTURE_DIR = Path(__file__).resolve().parents[2] / "build" / "textures"
-VERSION = "4"          # 생성 코드를 바꾸면 올려서 다시 만들게 한다
+VERSION = "5"          # 생성 코드를 바꾸면 올려서 다시 만들게 한다
 N = 512
 
 
@@ -156,17 +156,17 @@ def _facade(rng, wall, lit_ratio: float):
                 img[y0:y1, x0:x1] = (235 * warm, 205 * warm, 140 * warm)
                 emis[y0:y1, x0:x1] = (255 * warm, 200 * warm, 110 * warm, 255)
             else:
-                shade = rng.uniform(0.7, 1.1)
-                img[y0:y1, x0:x1] = np.clip((38 * shade, 52 * shade, 70 * shade), 0, 255)
+                shade = rng.uniform(0.7, 1.1)                  # 하늘이 비친 어두운 유리
+                img[y0:y1, x0:x1] = np.clip((62 * shade, 84 * shade, 108 * shade), 0, 255)
             img[y0:y1, (x0 + x1) // 2 - 2:(x0 + x1) // 2 + 2] = (60, 62, 66)   # 가운데 창살
     return img, emis
 
 
 def _sky_color(elev: np.ndarray) -> np.ndarray:
-    """해 질 녘 하늘. 고도각(rad)만의 함수라서 큐브 면을 어떻게 돌려 붙여도 이음매가 없다."""
-    stops = [(-1.6, (0.05, 0.05, 0.07)), (-0.06, (0.10, 0.10, 0.13)), (0.0, (0.98, 0.62, 0.36)),
-             (0.10, (0.86, 0.55, 0.46)), (0.30, (0.42, 0.44, 0.62)), (0.75, (0.13, 0.19, 0.38)),
-             (1.6, (0.05, 0.08, 0.20))]
+    """맑은 한낮의 하늘. 고도각(rad)만의 함수라서 큐브 면을 어떻게 돌려 붙여도 이음매가 없다."""
+    stops = [(-1.6, (0.30, 0.31, 0.32)), (-0.08, (0.48, 0.50, 0.52)), (0.0, (0.80, 0.88, 0.96)),
+             (0.12, (0.62, 0.78, 0.95)), (0.45, (0.36, 0.58, 0.90)), (0.9, (0.22, 0.43, 0.82)),
+             (1.6, (0.16, 0.36, 0.76))]
     xs = [a for a, _ in stops]
     return np.stack([np.interp(elev, xs, [c[k] for _, c in stops]) for k in range(3)], axis=-1)
 
@@ -186,8 +186,9 @@ GENERATORS = {f.__name__: f for f in (
     plaster, ceiling, concrete, tile, tile_dark, wood, darkwood, wood_floor, carpet, fabric,
     asphalt, paver, cardboard, facade_panel,
 )}
-FACADES = {"facade_a": ((150, 140, 128), 0.35), "facade_b": ((118, 126, 138), 0.45),
-           "facade_c": ((168, 160, 146), 0.3)}
+# (벽 색, 불 켜진 창의 비율). 낮이라 불 켜진 창은 드물다
+FACADES = {"facade_a": ((150, 140, 128), 0.06), "facade_b": ((118, 126, 138), 0.1),
+           "facade_c": ((168, 160, 146), 0.05)}
 
 
 def ensure_textures() -> Path:

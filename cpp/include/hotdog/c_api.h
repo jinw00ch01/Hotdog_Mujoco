@@ -121,6 +121,10 @@ HD_API void hd_mission_set_floor_map(hd_mission* m, int floor, int nx, int ny, d
 HD_API void hd_mission_set_viewpoints(hd_mission* m, int floor, const hd_viewpoint* pts, int n);
 /* xy: a_foot, a_top, b_top, b_foot 순서로 8개 */
 HD_API void hd_mission_set_stairs(hd_mission* m, const double* xy);
+/* box: 계단실의 x0, y0, x1, y1 */
+HD_API void hd_mission_set_stair_zone(hd_mission* m, const double* box);
+/* 수색할 층들. n 이 0 이면 시작한 층부터 top_floor 까지 모두 */
+HD_API void hd_mission_set_targets(hd_mission* m, const int32_t* floors, int n);
 HD_API void hd_mission_set_home(hd_mission* m, double x, double y);
 HD_API void hd_mission_start(hd_mission* m, int floor, double x, double y, double time);
 HD_API void hd_mission_set_paused(hd_mission* m, int paused);

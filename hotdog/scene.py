@@ -11,7 +11,8 @@ import numpy as np
 from .robot.go2 import Go2, go2_spec
 from .sensors.chase_camera import CHASE_BODY_XML, ChaseCamera
 from .world.building import BuildingConfig, building_xml
-from .world.hazards import HAZARD_ASSETS, HAZARD_ASSETS_CLASSIC, Scenario, default_scenario, hazards_xml
+from .world.hazards import (HAZARD_ASSETS, HAZARD_ASSETS_CLASSIC, Scenario, default_scenario, hazards_xml,
+                            random_scenario)
 from .world.interior import interior_xml
 from .world.layout import default_props
 from .world.props import Prop, prop_assets, props_xml, street_xml
@@ -40,12 +41,15 @@ def spawn_points(cfg: BuildingConfig) -> dict[str, Spawn]:
     }
     for floor in range(2, cfg.floors + 1):                  # 2f, 3f, ...: 계단을 막 올라온 자리 (계단을 등짐)
         out[f"{floor}f"] = Spawn(stair_x, sum(cfg.lane_b) / 2, floor, math.pi)
+    out["roof"] = Spawn(stair_x - 0.3, sum(cfg.lane_b) / 2, cfg.roof_level, math.pi)   # 옥탑 문을 나온 자리
     return out
 
 
 def floor_spawn(cfg: BuildingConfig, floor: int) -> str:
     """그 층의 대표 시작 위치 이름 (1층은 로비)."""
-    return "lobby" if floor <= 1 else f"{min(floor, cfg.floors)}f"
+    if floor > cfg.floors:
+        return "roof"
+    return "lobby" if floor <= 1 else f"{floor}f"
 
 
 @dataclass
@@ -66,11 +70,16 @@ class Scene:
             self.chase.reset(self.data)
 
 
-def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = None,
+def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | str | None = None,
                hazards: bool = True, spawn: Spawn | str = "entrance",
                props: list[Prop] | None = None, classic: bool = False,
-               lamp_shadows: bool = True, lidar_markers: int = 0, water_drops: int = 0) -> Scene:
+               lamp_shadows: bool = True, lidar_markers: int = 0, water_drops: int = 0,
+               seed: int | None = None) -> Scene:
     """props=None 이면 기본 가구 배치, [] 이면 빈 건물.
+
+    scenario: 화재 시나리오. None 이면 2~3개 층에 무작위로 불을 낸다 (random_scenario. seed 가 같으면 같은 시나리오,
+              seed 도 None 이면 매번 다르고 고른 seed 는 scene.scenario.seed 에 적힌다). "all" 이면 모든 층에 불이
+              두세 곳씩 있는 예전 시나리오(default_scenario).
 
     classic: 고전 OpenGL 렌더러(mujoco.viewer, mujoco.Renderer)로 볼 때 켠다 (불꽃 재질이 다르다).
     lamp_shadows: 천장등이 그림자를 만들지. 끄면 렌더가 빨라진다.
@@ -78,7 +87,14 @@ def make_scene(cfg: BuildingConfig | None = None, scenario: Scenario | None = No
     water_drops: 물대포의 물 구슬을 그릴 공의 개수 (WaterPool 이 옮긴다). 0 이면 물은 계산만 되고 보이지 않는다.
     """
     cfg = cfg or BuildingConfig()
-    scenario = scenario if scenario is not None else (default_scenario(cfg) if hazards else Scenario())
+    if not hazards:
+        scenario = Scenario()
+    elif scenario is None:
+        scenario = random_scenario(cfg, seed)
+    elif isinstance(scenario, str):
+        if scenario != "all":
+            raise ValueError(f"모르는 시나리오: {scenario}")
+        scenario = default_scenario(cfg)
     props = default_props(cfg) if props is None else props
     markers = "\n    ".join(
         f'<geom name="marker{k}" class="visual" castshadow="false" type="sphere" size="0.035" '
@@ -188,7 +204,8 @@ def sync_world_geoms(model: mujoco.MjModel, data: mujoco.MjData) -> None:
 
 
 SHELL_GEOMS = ("wall_west", "wall_east", "wall_north", "stairwell_wall", "lining_west", "lining_east",
-               "lining_north", "parapet_w", "parapet_e", "parapet_n")
+               "lining_north", "parapet_w", "parapet_e", "parapet_n", "penthouse_west", "penthouse_door_head",
+               "penthouse_east", "penthouse_north", "penthouse_roof", "penthouse_lining_e", "penthouse_lining_n")
 
 
 def set_cutaway(model: mujoco.MjModel, alpha: float = 0.08, names=SHELL_GEOMS):

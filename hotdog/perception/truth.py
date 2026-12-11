@@ -37,11 +37,11 @@ class TruthDetector:
         # (종류, 이름, 층, 볼 점들(세계 좌표), 크기, 거리 한도, 자기 몸에 가리는 여유)
         self.targets = []
         for f in scene.scenario.fires:
-            z = cfg.floor_z(f.floor)
+            z = cfg.floor_z(f.floor) + f.dz
             pts = [(f.x, f.y, z + 0.4 * f.scale), (f.x, f.y, z + 0.9 * f.scale)]
             self.targets.append((FIRE, f.name, f.floor, np.array(pts), FIRE_FOOTPRINT * f.scale, FIRE_RANGE, 0.05))
         for s in scene.scenario.smokes:
-            z = cfg.floor_z(s.floor)
+            z = cfg.floor_z(s.floor) + s.dz
             pts = [(s.x, s.y, z + ceiling - 0.4)]
             self.targets.append((SMOKE, s.name, s.floor, np.array(pts), s.radius, SMOKE_RANGE, 0.05))
         for p in scene.scenario.people:

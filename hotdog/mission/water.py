@@ -14,7 +14,9 @@ from ..scene import Scene, WaterPool
 from ..world.firefield import FireField
 from . import core
 
-WATER_SPEED = 7.0        # 물이 노즐을 떠나는 속도 (m/s). 임무의 조준 계산도 이 값을 쓴다
+# 물이 노즐을 떠나는 속도 (m/s). 임무의 조준 계산도 이 값을 쓴다. 계단 앞에서 4 m 떨어진, 1.35 m 높은 계단참의
+# 불까지 닿아야 해서 8.5 다 (7.4 아래면 닿지 않는다)
+WATER_SPEED = 8.5
 DROPS = 96               # 화면에 그릴 물 구슬의 수 (make_scene 의 water_drops)
 HIT_RADIUS = 0.38        # 불의 부피: 반지름과 높이 (불의 scale 에 곱한다). 불꽃 덩어리의 크기와 같다
 HIT_HEIGHT = 1.0
@@ -32,7 +34,7 @@ class WaterJet:
         cfg = scene.cfg
         self.names: list[str] = []
         for name, f in fires.fires.items():
-            self.core.add_fire(f.x, f.y, cfg.floor_z(f.floor), HIT_RADIUS * f.scale, HIT_HEIGHT * f.scale,
+            self.core.add_fire(f.x, f.y, cfg.floor_z(f.floor) + f.dz, HIT_RADIUS * f.scale, HIT_HEIGHT * f.scale,
                                fires.hp[name])
             self.names.append(name)
         self.pool = WaterPool(m)

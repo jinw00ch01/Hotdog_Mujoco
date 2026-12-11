@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 from .building import BuildingConfig
@@ -32,7 +33,7 @@ FINISH = {WOOD: "wood", DARKWOOD: "darkwood", CARDBOARD: "cardboard", WHITE: "pa
           DARK: "plastic", BLACK: "rubber", RED: "gloss", GREEN: "foliage", BLUE: "fabric",
           FABRIC: "fabric", GLASS: "glassy"}
 # 재질이 색까지 정하는 것 (텍스처 · 발광). 이때는 geom 의 rgba 를 쓰지 않는다.
-OWN_COLOR = {"wood", "darkwood", "cardboard", "concrete", "lamp_on", "street_lamp_on", "exit_sign",
+OWN_COLOR = {"wood", "darkwood", "cardboard", "concrete", "lamp_on", "street_lamp_on", "street_lamp_off", "exit_sign",
              "led_green", "siren", "vend_light"}
 
 
@@ -295,11 +296,10 @@ def cone(p):
 
 
 def street_lamp(p):
+    """가로등. 낮이라 꺼져 있다 (광원을 두지 않는다)."""
     return [_c(0, 0, 0, 5.0, 0.07, DARK, mat="steel"), _b(0.5, 0, 5.0, 0.5, 0.04, 0.04, DARK, "visual", mat="steel"),
             _b(0.9, 0, 4.99, 0.24, 0.12, 0.035, DARK, "visual", mat="steel"),
-            _b(0.9, 0, 4.95, 0.2, 0.1, 0.012, WHITE, "visual", mat="street_lamp_on"),
-            f'<light type="spot" pos="0.9 0 4.9" dir="0 0 -1" cutoff="80" exponent="1" diffuse="1 0.8 0.5" '
-            f'attenuation="1 0.02 0.01" range="16" intensity="{STREET_LAMP_INTENSITY}" bulbradius="0.15" castshadow="false"/>']
+            _b(0.9, 0, 4.95, 0.2, 0.1, 0.012, WHITE, "visual", mat="street_lamp_off")]
 
 
 def tree(p):
@@ -332,15 +332,93 @@ def building(p):
             _c(-hx * 0.5, hy * 0.4, 2 * hz + 0.4, 2 * hz + 1.9, 0.8, "0.5 0.52 0.5 1", "visual", mat="paint")]
 
 
+def ac_unit(p):
+    """옥상 실외기: 상자 + 앞면의 송풍구."""
+    return [_b(0, 0, 0.08, 0.5, 0.4, 0.08, DARK, mat="steel"), _b(0, 0, 0.61, 0.55, 0.42, 0.45, WHITE, mat="paint"),
+            f'<geom class="visual" type="cylinder" fromto="0.545 0 0.61 0.56 0 0.61" size="0.32" {_look(DARK, "steel")}/>',
+            _b(-0.2, 0, 1.075, 0.3, 0.38, 0.015, GRAY, "visual", mat="steel")]
+
+
+def water_tank(p):
+    """옥상 물탱크: 받침대 위의 원통."""
+    legs = [_b(sx * 0.7, sy * 0.7, 0.3, 0.06, 0.06, 0.3, DARK, mat="steel") for sx in (-1, 1) for sy in (-1, 1)]
+    return legs + [_c(0, 0, 0.6, 0.68, 1.15, DARK, mat="steel"), _c(0, 0, 0.68, 2.5, 1.1, "0.78 0.8 0.78 1", mat="paint"),
+                   _c(0, 0, 2.5, 2.58, 1.14, GRAY, "visual", mat="steel"),
+                   _c(0, 0, 2.58, 2.7, 0.3, GRAY, "visual", mat="steel")]
+
+
+def roof_vent(p):
+    """옥상 환기구: 낮은 상자 + 버섯 모양 갓."""
+    return [_b(0, 0, 0.2, 0.3, 0.3, 0.2, GRAY, mat="steel"), _c(0, 0, 0.4, 0.62, 0.14, GRAY, "visual", mat="steel"),
+            _c(0, 0, 0.62, 0.68, 0.3, GRAY, "visual", mat="steel")]
+
+
+def antenna(p):
+    """옥탑 위의 안테나 기둥."""
+    return [_c(0, 0, 0, 3.2, 0.04, GRAY, "visual", mat="steel"), _b(0, 0, 2.6, 0.02, 0.45, 0.02, GRAY, "visual", mat="steel"),
+            _b(0, 0, 2.2, 0.02, 0.3, 0.02, GRAY, "visual", mat="steel"), _e(0, 0, 3.25, 0.06, 0.06, 0.06, RED, mat="gloss")]
+
+
 BUILDERS = {f.__name__: f for f in (
     desk, chair, cabinet, bookshelf, rack, showcase, fridge, vending, counter, kitchen, sofa,
     coffee_table, table, dining_table, round_table, stool, bed, plant, trash, extinguisher,
     gas_cylinder, box, copier, water_dispenser, tv_stand, whiteboard, exit_sign, server_rack,
-    debris, car, fire_truck, cone, street_lamp, tree, hydrant, building,
+    debris, car, fire_truck, cone, street_lamp, tree, hydrant, building, ac_unit, water_tank, roof_vent, antenna,
 )}
 DYNAMIC = {"box"}
 
-STREET_LAMP_INTENSITY = 12000     # 가로등 광도 (cd)
+
+_GEOM = re.compile(r'<geom [^>]*type="(box|cylinder|ellipsoid)"[^>]*pos="([^"]+)"[^>]*size="([^"]+)"')
+
+
+def prop_footprints(props: list[Prop], floor: int, below: float = 0.4) -> list[tuple[float, float, float, float, float]]:
+    """그 층 소품들이 바닥에서 차지하는 네모들 (중심 x, y, 반폭, 반깊이, 방향).
+
+    below: 이 높이(m) 아래에 걸친 도형만 센다. 로봇 카메라 높이에서 바닥 가까이를 볼 때 가리는 것들이다
+    (책상 옆판은 가리고, 다리가 가는 탁자의 상판은 그 밑으로 보이므로 가리지 않는다).
+    """
+    out = []
+    for p in props:
+        if p.floor != floor:
+            continue
+        c, s = math.cos(p.yaw), math.sin(p.yaw)
+        for kind, pos, size in _GEOM.findall("".join(BUILDERS[p.kind](p))):
+            cx, cy, cz = (float(v) for v in pos.split())
+            dims = [float(v) for v in size.split()]
+            if kind == "cylinder":                  # size = 반지름, 반높이
+                hx = hy = dims[0]
+                hz = dims[1]
+            else:
+                hx, hy, hz = dims
+            if p.dz + cz - hz >= below or hx < 0.04 and hy < 0.04:     # 위에 떠 있거나, 가는 다리
+                continue
+            out.append((p.x + c * cx - s * cy, p.y + s * cx + c * cy, hx, hy, p.yaw))
+    return out
+
+
+def segment_blocked(a: tuple[float, float], b: tuple[float, float], boxes, pad: float = 0.03) -> bool:
+    """a 에서 b 로 가는 선분이 네모들(prop_footprints 의 결과) 가운데 하나라도 지나는가.
+
+    a 가 들어 있는 네모는 세지 않는다 (보는 자리가 가구와 겹치면 실제로는 옆으로 비켜서서 본다).
+    """
+    for cx, cy, hx, hy, yaw in boxes:
+        c, s = math.cos(yaw), math.sin(yaw)
+        ax, ay = c * (a[0] - cx) + s * (a[1] - cy), -s * (a[0] - cx) + c * (a[1] - cy)     # 네모의 좌표로
+        if abs(ax) <= hx + 0.3 and abs(ay) <= hy + 0.3:
+            continue
+        bx, by = c * (b[0] - cx) + s * (b[1] - cy), -s * (b[0] - cx) + c * (b[1] - cy)
+        t0, t1 = 0.0, 1.0
+        for p0, d, h in ((ax, bx - ax, hx + pad), (ay, by - ay, hy + pad)):
+            if abs(d) < 1e-9:
+                if abs(p0) > h:
+                    t0, t1 = 1.0, 0.0
+                    break
+                continue
+            ta, tb = (-h - p0) / d, (h - p0) / d
+            t0, t1 = max(t0, min(ta, tb)), min(t1, max(ta, tb))
+        if t0 < t1:
+            return True
+    return False
 
 
 def prop_assets(props: list[Prop]) -> str:

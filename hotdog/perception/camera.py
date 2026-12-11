@@ -24,6 +24,7 @@ import numpy as np
 from ..mission.core import FIRE, PERSON, SMOKE, Detection
 from ..render import FilamentRenderer, SegmentationRenderer
 from ..scene import Scene, WaterPool
+from ..world.hazards import flame_names, smoke_names
 
 WIDTH, HEIGHT = 640, 360
 MIN_PIXELS = {FIRE: 40, SMOKE: 1000, PERSON: 80}       # 이보다 적게 찍히면 못 본 것으로 친다
@@ -67,9 +68,9 @@ class CameraDetector:
         self._lut = np.full(m.ngeom + 1, -1, dtype=np.int32)
         sc = scene.scenario
         for f in sc.fires:              # 불꽃과 잉걸불만 불로 친다 (그을음 자국은 꺼진 뒤에도 남는다)
-            self._add(FIRE, f.name, [f"{f.name}_flame{k}" for k in range(8)] + [f"{f.name}_ember"])
+            self._add(FIRE, f.name, flame_names(f))
         for s in sc.smokes:
-            self._add(SMOKE, s.name, [s.name] + [f"{s.name}_puff{k}" for k in range(9)])
+            self._add(SMOKE, s.name, smoke_names(s))
         for p in sc.people:
             body = m.body(p.name).id
             self._add(PERSON, p.name, [m.geom(g).name for g in range(m.ngeom) if m.geom_bodyid[g] == body])
@@ -156,7 +157,7 @@ class CameraDetector:
             side = p[:, :2] @ np.array([-view[1], view[0]])
             width = float(np.percentile(side, 97) - np.percentile(side, 3))
             c = c + view * (width / 3)
-            return float(c[0]), float(c[1]), float(np.clip(0.85 * width, 0.3, 1.6))
+            return float(c[0]), float(c[1]), float(np.clip(0.85 * width, 0.3, 2.4))
         lo, hi = np.percentile(p[:, :2], 2, axis=0), np.percentile(p[:, :2], 98, axis=0)
         c = (lo + hi) / 2
         half = 0.5 * float(np.linalg.norm(hi - lo))

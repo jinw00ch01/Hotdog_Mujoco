@@ -6,11 +6,13 @@
 //         Approach → Extinguish      불을 보면 떨어져 설 자리로 가서 물대포를 겨누고 쏜다
 //            │
 //            ▼ (그 층을 다 봄)
-//          Stairs → (윗층) Search    계단 앞으로 가서 한 층 올라간다
+//          Stairs → (윗층) Search    계단 앞으로 가서 계단을 올려다보고(불이 있으면 그 자리에서 끈다) 한 층 올라간다
 //            │
-//            ▼ (꼭대기 층을 다 봄)
+//            ▼ (갈 층을 다 봄)
 //          Return → Done             계단으로 1층까지 내려와 출입구 밖으로 나간다
 //
+// 갈 층(set_targets)을 정해 주면 그 층들만 수색하고 나머지 층은 계단만 지나간다. 정하지 않으면 시작한 층부터
+// top_floor 까지 모두 수색한다.
 // 걷다가 한자리에 묶이면 Recover (뒤로 물러났다가 길을 다시 찾는다), 넘어지면 Failed.
 //
 // 이 클래스는 시뮬레이터를 모른다. 매 틱 로봇의 자세와 인식 결과(Detection)를 받고 속도 명령과 물대포 명령을 낸다.
@@ -41,6 +43,7 @@ enum class EventType : int {
   FireOut = 6, FireGiveUp = 7, Reignite = 8, ViewpointSkipped = 9, FloorDone = 10, StairsStart = 11,
   StairsDone = 12, ReturnStart = 13, MissionDone = 14, Fell = 15, Stuck = 16, Failed = 17,
   StairsStall = 18,
+  FireMerged = 19,                 // 둘로 센 불이 같은 불이었다 (id 는 없어진 쪽의 번호)
 };
 
 struct MissionConfig {
@@ -63,7 +66,9 @@ struct MissionConfig {
   double nozzle_height = 0.13;     // 몸통 중심에서 포신 축까지의 높이 (m)
   double cannon_forward = 0.12;    // 몸통 중심에서 포탑 축까지 앞으로 (m)
   double barrel_length = 0.17;     // 포탑 축에서 노즐 끝까지 (m)
-  double water_speed = 7.0;        // 물이 노즐을 떠나는 속도 (m/s). 포물선으로 겨눈다. 0 이면 곧게 겨눈다
+  double water_speed = 8.5;        // 물이 노즐을 떠나는 속도 (m/s). 포물선으로 겨눈다. 0 이면 곧게 겨눈다
+  int stair_look_frames = 3;       // 계단을 올려다보며 받을 인식 결과의 수. 이만큼 보고 불이 없으면 올라간다
+  double stair_look_time = 8.0;    // 올려다보는 시간의 한도 (s). 인식 결과가 안 와도 이 뒤에는 올라간다
   double fall_up_z = 0.3;          // 몸통 위쪽 축의 z 성분이 이보다 작으면 넘어진 것
 };
 
@@ -81,6 +86,7 @@ struct Object {
   Vec2 pos;
   double z = 0.0, size = 0.0;
   double first_seen = 0.0, last_seen = 0.0;
+  bool stairs = false;     // 비상계단 안에 있다 (계단 앞에서 올려다보고 찾은 것)
   // 아래는 안에서만 쓴다
   int hits = 0, reseen = 0, tries = 0, keepout = -1;
   Vec2 keepout_pos;
@@ -129,7 +135,12 @@ class HOTDOG_API Mission {
   void set_floor_map(int floor, GridMap map);
   void set_viewpoints(int floor, const std::vector<Viewpoint>& points);
   void set_stairs(Vec2 a_foot, Vec2 a_top, Vec2 b_top, Vec2 b_foot);
+  // 계단실이 차지하는 네모 (층 지도에서는 막힌 곳이다). 이 안에서 보인 불 · 연기는 계단의 것으로 다룬다.
+  void set_stair_zone(Vec2 lo, Vec2 hi);
   void set_home(Vec2 home) { home_ = home; }
+  // 수색할 층들 (드론이 찾은 화재 층). 비우면 시작한 층부터 top_floor 까지 모두. start 전에 부른다.
+  void set_targets(std::vector<int> floors);
+  const std::vector<int>& targets() const { return targets_; }
 
   void start(int floor, Vec2 pos, double time);
   void set_paused(bool paused);
@@ -156,13 +167,20 @@ class HOTDOG_API Mission {
     bool ordered = false;
     bool done_emitted = false;
   };
-  enum Phase { kNavFoot = 0, kOnStairs = 1, kNavHome = 2 };
+  enum Phase { kNavFoot = 0, kOnStairs = 1, kNavHome = 2, kStairLook = 3 };
 
   void emit(EventType type, int floor, int id = 0, Vec2 at = {});
   void absorb(const Input& in);
   Object* associate(const Detection& d);
+  void merge_fires(int id);
   Object* find(int id);
   Object* pick_fire();
+  Object* pick_stair_fire();
+  bool in_stair_zone(Vec2 p) const;
+  bool is_target(int floor) const;
+  int last_target() const;
+  void begin_stair_look();
+  void leave_floor();
   void set_keepout(Object& o);
   void clear_keepout(Object& o);
 
@@ -196,6 +214,10 @@ class HOTDOG_API Mission {
   PlanParams plan_;
   std::map<int, FloorData> floors_;
   Vec2 a_foot_, a_top_, b_top_, b_foot_, home_;
+  Vec2 zone_lo_, zone_hi_;
+  bool have_zone_ = false;
+  std::vector<int> targets_;       // set_targets 로 받은 것
+  std::vector<int> plan_floors_;   // 이번 임무에서 수색할 층 (오름차순)
 
   State state_ = State::Idle;
   State resume_ = State::Idle;
@@ -211,6 +233,8 @@ class HOTDOG_API Mission {
   int phase_ = kNavFoot;
   int stairs_from_ = 1;
   double stairs_t0_ = 0.0;
+  int look_frames_ = 0;
+  double look_t0_ = 0.0;
 
   std::vector<Object> objects_;
   int next_id_ = 1;
@@ -221,6 +245,7 @@ class HOTDOG_API Mission {
   double scan_accum_ = 0.0, scan_prev_yaw_ = 0.0, scan_t0_ = 0.0;
   double ext_t0_ = 0.0;
   bool ext_seen_ = false;
+  bool ext_stairs_ = false;        // 지금 끄는 불이 계단의 불인가 (끝나면 계단 올려다보기로 돌아간다)
   int ext_missing_ = 0;
 
   Vec2 stuck_pos_;

@@ -2,8 +2,9 @@
 """건물과 로봇을 창에 띄워 본다 (Filament PBR 렌더러).
 
     python scripts/view.py                 # 출입구 앞에서 시작
-    python scripts/view.py --spawn stairs  # entrance | lobby | stairs | 2f | 3f | ... | 10f
+    python scripts/view.py --spawn stairs  # entrance | lobby | stairs | 2f | 3f | ... | 10f | roof
     python scripts/view.py --no-hazards    # 불 · 연기 · 사람 없이
+    python scripts/view.py --seed 1        # 화재 시나리오를 고정 (6층과 8층에 불). --scenario all 은 모든 층에 불
     python scripts/view.py --cutaway       # 외벽을 반투명하게 (계단실이 보인다)
     python scripts/view.py --lidar         # 라이다 점 표시 + IMU 값 출력
     python scripts/view.py --view chase    # free(자유 시점) | chase(추적 카메라) | body(정면 Body 카메라)
@@ -53,8 +54,12 @@ class Simulation:
         self.args, self.classic = args, classic
         self.scene = make_scene(hazards=not args.no_hazards, spawn=args.spawn, classic=classic,
                                 lamp_shadows=not args.fast, lidar_markers=0 if classic else 360,
-                                water_drops=DROPS)
+                                water_drops=DROPS, seed=args.seed,
+                                scenario=None if args.scenario == "random" else args.scenario)
         self.model, self.data = self.scene.model, self.scene.data
+        sc = self.scene.scenario
+        if sc.fire_floors:
+            print(f"화재 층: {', '.join(f'{f}층' for f in sc.fire_floors)} (seed {sc.seed})", flush=True)
         if args.cutaway:
             set_cutaway(self.model)
         if args.stand or not DEFAULT_POLICY.exists():
@@ -90,7 +95,7 @@ class Simulation:
         """로봇이 지금 있는 층."""
         cfg = self.scene.cfg
         z = self.scene.robot.base_pos(self.data)[2]
-        return int(np.clip(z // cfg.floor_height + 1, 1, cfg.floors))
+        return int(np.clip(z // cfg.floor_height + 1, 1, cfg.roof_level))
 
     def respawn(self, name: str):
         if name in self.spawns:
@@ -160,7 +165,7 @@ class Simulation:
         if char in "1234567890":
             return floor_spawn(cfg, 10 if char == "0" else int(char))
         if char in ("+", "-"):                  # 한 층 위/아래
-            return floor_spawn(cfg, int(np.clip(self.floor + (1 if char == "+" else -1), 1, cfg.floors)))
+            return floor_spawn(cfg, int(np.clip(self.floor + (1 if char == "+" else -1), 1, cfg.roof_level)))
         return {"E": "entrance", "S": "stairs"}.get(char)
 
     def climb(self, up: bool) -> bool:
@@ -168,7 +173,7 @@ class Simulation:
         if not self.walking:
             return False
         f = self.floor
-        to = int(np.clip(f + (1 if up else -1), 1, self.scene.cfg.floors))
+        to = int(np.clip(f + (1 if up else -1), 1, self.scene.cfg.roof_level))
         if to == f:
             return False
         self.route = RouteFollower(stair_route(self.scene.cfg, f, to))
@@ -417,6 +422,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--spawn", default="entrance")
     ap.add_argument("--no-hazards", action="store_true")
+    ap.add_argument("--seed", type=int, help="화재 시나리오의 씨앗 (같으면 같은 층에 같은 불. 없으면 매번 다르다)")
+    ap.add_argument("--scenario", default="random", choices=["random", "all"],
+                    help="random: 2~3개 층에 불 (기본). all: 모든 층에 불이 두세 곳씩 있는 예전 시나리오")
     ap.add_argument("--cutaway", action="store_true", help="외벽을 반투명하게")
     ap.add_argument("--lidar", action="store_true", help="라이다가 맞은 점을 그리고 IMU 값을 출력")
     ap.add_argument("--view", default="free", choices=["free", "chase", "body"], help="처음 시점 (C 키로 바꾼다)")

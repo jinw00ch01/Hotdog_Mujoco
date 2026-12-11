@@ -47,8 +47,12 @@ class MissionRunner:
     def __init__(self, scene: Scene, controller: WalkController | None = None,
                  animator: HazardAnimator | None = None, top_floor: int | None = None, return_home: bool = True,
                  walk_speed: float | None = None, verbose: bool = True, detector: str = "camera",
-                 fires: FireField | None = None, water: WaterJet | None = None, brain=None):
+                 fires: FireField | None = None, water: WaterJet | None = None, brain=None,
+                 targets: list[int] | None = None):
         """detector: "camera" 는 Body 카메라 그림으로 찾고, "truth" 는 그림 없이 정답 위치에서 가림만 따진다.
+
+        targets: 수색할 층들. None 이면 시나리오의 화재 층(드론이 알려 줄 층), 시나리오에 화재 층이 따로 없으면
+        top_floor 까지의 모든 층. 나머지 층은 계단만 지나간다.
 
         fires, water: 불의 상태와 물대포를 밖에서 만들어 넘길 수 있다 (뷰어가 임무 밖에서도 물을 쏘므로 같이 쓴다).
         brain: 임무 상태기계를 만드는 함수 (Config 를 받는다). 없으면 같은 프로세스 안의 C++ 라이브러리(MissionCore)다.
@@ -84,6 +88,12 @@ class MissionRunner:
             self.core.set_viewpoints(floor, floor_viewpoints(cfg, floor))
         p = stair_points(cfg)
         self.core.set_stairs(p["a_foot"], p["a_top"], p["b_top"], p["b_foot"])
+        self.core.set_stair_zone(cfg.stair_x0, cfg.stair_y0, cfg.size_x, cfg.stair_y0 + cfg.stair_w)
+        top = int(config.top_floor)
+        if targets is None:
+            targets = scene.scenario.fire_floors
+        self.targets = sorted({int(f) for f in targets if 1 <= int(f) <= top}) or list(range(1, top + 1))
+        self.core.set_targets(self.targets)
         home = spawn_points(cfg)["entrance"]
         self.core.set_home(home.x, home.y)
 
@@ -140,7 +150,8 @@ class MissionRunner:
             if self.verbose:
                 where = f"({e.x:5.1f}, {e.y:5.1f})"
                 extra = f" #{e.id}" if e.type in (core.EV_FIRE, core.EV_SMOKE, core.EV_PERSON, core.EV_EXT_START,
-                                                   core.EV_FIRE_OUT, core.EV_GIVE_UP, core.EV_REIGNITE) else ""
+                                                   core.EV_FIRE_OUT, core.EV_GIVE_UP, core.EV_REIGNITE,
+                                                   core.EV_MERGED) else ""
                 print(f"[{e.time:7.1f} s] {e.floor:2d}층  {e.text}{extra}  {where}", flush=True)
 
     def tick(self):
@@ -227,17 +238,25 @@ class MissionRunner:
     def summary(self) -> dict:
         """임무가 안다고 믿는 것과 시뮬레이션의 참값을 견준 결과."""
         sc = self.scene.scenario
-        top = int(self.core.config.top_floor)
+        # 정답과 견줄 범위: 수색한 층의 것, 그리고 지나간 계단(1층 ~ 마지막으로 간 층의 계단 앞에서 올려다본 계단참)의 것
+        last = self.targets[-1]
+        stair_fires = {f.name for f in sc.fires if f.stairs}
+        seen = lambda floor, stairs: (floor <= last) if stairs else (floor in self.targets)
         objs = self.core.objects()
         fires = [o for o in objs if o.kind == core.FIRE]
         people = [o for o in objs if o.kind == core.PERSON]
         smokes = [o for o in objs if o.kind == core.SMOKE]
-        true_fires = [f for f in sc.fires if f.floor <= top]
-        true_people = [p for p in sc.people if p.floor <= top]
-        true_smokes = [s for s in sc.smokes if s.floor <= top]
-        fires_found, fires_extra, fire_err = self._match(true_fires, fires, 1.5)
-        people_found, people_extra, person_err = self._match(true_people, people, 1.5)
-        smokes_found, smokes_extra, _ = self._match(true_smokes, smokes, 3.0)
+        true_fires = [f for f in sc.fires if seen(f.floor, f.stairs)]
+        true_people = [p for p in sc.people if seen(p.floor, False)]
+        # 계단참의 연기는 그 불과 함께 사라지는 것이라 따로 세지 않는다 (불을 먼저 보고 바로 끄면 볼 틈이 없다)
+        true_smokes = [s for s in sc.smokes if s.fire not in stair_fires and seen(s.floor, False)]
+        fires_found, _, fire_err = self._match(true_fires, fires, 1.5)
+        people_found, _, person_err = self._match(true_people, people, 1.5)
+        smokes_found, _, _ = self._match(true_smokes, smokes, 3.0)
+        # 헛것이나 두 번 센 것은 건물 전체의 참값과 견준다: 지나가는 층에서 본 진짜 사람은 헛것이 아니다
+        _, fires_extra, _ = self._match(sc.fires, fires, 1.5)
+        people_real, people_extra, _ = self._match(sc.people, people, 1.5)
+        _, smokes_extra, _ = self._match(sc.smokes, smokes, 3.0)
         out_true = [f for f in true_fires if not self.fires.burning(f.name)]
         believed_out = [o for o in fires if o.status == core.EXTINGUISHED]
         # 꺼졌다고 믿는데 실제로는 타고 있는 불
@@ -262,6 +281,7 @@ class MissionRunner:
             "fires_believed_out": len(believed_out), "fires_wrongly_believed_out": wrong,
             "fires_gave_up": sum(1 for o in fires if o.status == core.GAVE_UP),
             "people_total": len(true_people), "people_found": people_found, "people_extra": people_extra,
+            "people_passing": people_real - people_found,       # 수색하지 않은 층을 지나가다 본 사람
             "smokes_total": len(true_smokes), "smokes_found": smokes_found, "smokes_extra": smokes_extra,
             "fire_position_error": float(np.mean(fire_err)) if fire_err else 0.0,
             "person_position_error": float(np.mean(person_err)) if person_err else 0.0,

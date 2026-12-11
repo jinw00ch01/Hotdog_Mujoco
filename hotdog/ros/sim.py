@@ -42,7 +42,9 @@ CAMERA_SIZE = (640, 360)       # Body 카메라와 추적 카메라 그림의 �
 class RosSim:
     def __init__(self, node, detector: str = "camera", top_floor: int | None = None, return_home: bool = True,
                  spawn: str = "entrance", rate: float = 1.0, lockstep: bool = True, camera_hz: float = 10.0,
-                 chase_hz: float = 10.0, jpeg_quality: int = 80, verbose: bool = True):
+                 chase_hz: float = 10.0, jpeg_quality: int = 80, verbose: bool = True,
+                 scenario: str | None = None, seed: int | None = None):
+        """scenario, seed: 화재 시나리오 (make_scene 과 같다. None 이면 2~3개 층에 무작위로 불, "all" 이면 모든 층)."""
         from geometry_msgs.msg import TransformStamped
         from rosgraph_msgs.msg import Clock
         from sensor_msgs.msg import CompressedImage, Imu, JointState, LaserScan
@@ -55,7 +57,8 @@ class RosSim:
         self.chase_dt = 1.0 / chase_hz if chase_hz > 0 else 0.0
         self.jpeg_quality = jpeg_quality
         filament = detector == "camera" or self.camera_dt > 0 or self.chase_dt > 0
-        self.scene = make_scene(classic=not filament, lamp_shadows=False, spawn=spawn, water_drops=DROPS)
+        self.scene = make_scene(classic=not filament, lamp_shadows=False, spawn=spawn, water_drops=DROPS,
+                                scenario=scenario, seed=seed)
         scene = self.scene
         self.runner = MissionRunner(
             scene, top_floor=top_floor, return_home=return_home, verbose=verbose, detector=detector,

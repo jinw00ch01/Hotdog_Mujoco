@@ -26,10 +26,10 @@ KINDS = ["불", "연기", "사람"]
 ACTIVE, EXTINGUISHED, GAVE_UP = 0, 1, 2
 EVENTS = ["임무 시작", "층 수색 시작", "불 발견", "연기 발견", "사람 발견", "소화 시작", "불 꺼짐", "소화 포기",
           "불이 다시 보임", "살필 곳 건너뜀", "층 수색 끝", "계단 진입", "층 도착", "복귀 시작", "임무 완료",
-          "넘어짐", "묶여서 물러남", "임무 실패", "계단에서 굳어 잠깐 섬"]
+          "넘어짐", "묶여서 물러남", "임무 실패", "계단에서 굳어 잠깐 섬", "같은 불로 합침"]
 (EV_START, EV_FLOOR_START, EV_FIRE, EV_SMOKE, EV_PERSON, EV_EXT_START, EV_FIRE_OUT, EV_GIVE_UP, EV_REIGNITE,
  EV_SKIP, EV_FLOOR_DONE, EV_STAIRS_START, EV_STAIRS_DONE, EV_RETURN, EV_DONE, EV_FELL, EV_STUCK, EV_FAILED,
- EV_STAIRS_STALL) = range(19)
+ EV_STAIRS_STALL, EV_MERGED) = range(20)
 
 
 class Config(C.Structure):
@@ -152,6 +152,8 @@ def lib() -> C.CDLL:
                                            u8, u8]
     L.hd_mission_set_viewpoints.argtypes = [C.c_void_p, C.c_int, C.POINTER(CViewpoint), C.c_int]
     L.hd_mission_set_stairs.argtypes = [C.c_void_p, dbl]
+    L.hd_mission_set_stair_zone.argtypes = [C.c_void_p, dbl]
+    L.hd_mission_set_targets.argtypes = [C.c_void_p, C.POINTER(C.c_int32), C.c_int]
     L.hd_mission_set_home.argtypes = [C.c_void_p, C.c_double, C.c_double]
     L.hd_mission_start.argtypes = [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_double]
     L.hd_mission_set_paused.argtypes = [C.c_void_p, C.c_int]
@@ -246,6 +248,15 @@ class MissionCore:
     def set_stairs(self, a_foot, a_top, b_top, b_foot):
         xy = (C.c_double * 8)(*a_foot, *a_top, *b_top, *b_foot)
         self.L.hd_mission_set_stairs(self.h, xy)
+
+    def set_stair_zone(self, x0: float, y0: float, x1: float, y1: float):
+        """계단실이 차지하는 네모. 이 안에서 보인 불은 계단 앞에서 올려다보고 끈다."""
+        self.L.hd_mission_set_stair_zone(self.h, (C.c_double * 4)(x0, y0, x1, y1))
+
+    def set_targets(self, floors):
+        """수색할 층들 (비면 시작한 층부터 top_floor 까지 모두). start 전에 부른다."""
+        floors = [int(f) for f in floors]
+        self.L.hd_mission_set_targets(self.h, (C.c_int32 * max(len(floors), 1))(*floors), len(floors))
 
     def set_home(self, x: float, y: float):
         self.L.hd_mission_set_home(self.h, x, y)
