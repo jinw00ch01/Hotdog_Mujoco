@@ -47,19 +47,20 @@ BOLD = ["/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", "/usr/share/fonts
 REGULAR = ["/usr/share/fonts/truetype/nanum/NanumGothic.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]
 COORDS = re.compile(r"\s*\(\s*-?[\d.]+,\s*-?[\d.]+\)\s*$")
 EVENT = re.compile(r"\[\s*([\d.]+) s\]\s+(드론|Hotdog\d)\s+(?:(\d+)층\s+|옥상\s+)?(.+)$")
-UNITS = {"drone": ("드론", "drone_front", "drone_view", "앞 카메라", "드론을 비추는 카메라"),
-         "hotdog1": ("Hotdog1", "hotdog1_body", "hotdog1_chase", "몸체 정면 카메라", "추적 카메라"),
-         "hotdog2": ("Hotdog2", "hotdog2_body", "hotdog2_chase", "몸체 정면 카메라", "추적 카메라")}
+UNITS = {"drone": ("드론", "drone_front", "drone_view", "드론 앞에 달린 카메라", "드론을 뒤에서 본 모습"),
+         "hotdog1": ("Hotdog1", "hotdog1_body", "hotdog1_chase", "Hotdog1의 정면 카메라", "Hotdog1을 뒤에서 따라가는 카메라"),
+         "hotdog2": ("Hotdog2", "hotdog2_body", "hotdog2_chase", "Hotdog2의 정면 카메라", "Hotdog2를 뒤에서 따라가는 카메라")}
+ROLE = {"drone": "드론이 하는 일", "hotdog1": "Hotdog1이 하는 일", "hotdog2": "Hotdog2가 하는 일"}
 # HUD 화면(1600x900)의 부분들: (왼쪽, 위, 오른쪽, 아래), 설명, 설명을 둘 곳 (가운데 x, 윗변 y)
 HUD_PARTS = [
-    ((246, 6, 578, 56), "보는 대상을 고른다: 드론 · Hotdog1 · Hotdog2", (800, 90)),
-    ((592, 6, 968, 56), "고른 대상의 상태와 층, 모의 시간, 배속", (800, 90)),
-    ((1362, 6, 1590, 56), "고른 대상만, 또는 모두를 개시하고 멈춘다", (1180, 90)),
-    ((8, 72, 724, 802), "층 지도: 로봇의 자리와 지나온 길, 찾은 불 · 사람 · 연기, 드론이 밖에서 본 것", (1160, 440)),
-    ((728, 72, 1260, 422), "고른 대상의 카메라와 감지기가 찾은 것", (994, 470)),
-    ((8, 806, 724, 892), "센서: 속도 · 기울기 · 가까운 장애물 · 물대포", (366, 730)),
-    ((728, 426, 1260, 892), "알림: 누가 어느 층에서 무엇을 찾고 껐는지", (994, 330)),
-    ((1264, 72, 1592, 892), "화재 현황: 층마다 맡은 로봇과 찾은 것", (880, 440)),
+    ((246, 6, 578, 56), "드론과 Hotdog1, Hotdog2 가운데 누구를 볼지 여기서 고릅니다", (800, 90)),
+    ((592, 6, 968, 56), "지금 보는 로봇의 상태와 층, 흐른 시간, 시뮬레이션 배속이 나옵니다", (800, 90)),
+    ((1362, 6, 1590, 56), "보고 있는 로봇 하나만, 아니면 전부를 한꺼번에 출발시키거나 멈춥니다", (1180, 90)),
+    ((8, 72, 724, 802), "층 지도입니다. 로봇이 있는 곳과 지나온 길,\n로봇과 드론이 찾은 불, 사람, 연기가 보입니다", (1160, 420)),
+    ((728, 72, 1260, 422), "보고 있는 로봇의 카메라입니다.\n감지기가 찾은 것마다 상자를 칩니다", (994, 470)),
+    ((8, 806, 724, 892), "속도와 기울기, 가까운 장애물까지의 거리, 물대포 상태가 나옵니다", (366, 730)),
+    ((728, 426, 1260, 892), "누가 어느 층에서 무엇을 찾고 껐는지 차례로 쌓입니다", (994, 330)),
+    ((1264, 72, 1592, 892), "층마다 어느 로봇이 맡았고\n무엇을 찾았는지 모아 보여 줍니다", (880, 420)),
 ]
 
 
@@ -109,27 +110,32 @@ def card(path: Path, title: str, line: str = "", foot: str = ""):
 
 
 def split_page(path: Path, unit: str, head: str, text: str, corner: str):
-    """2분할 장면의 바탕: 위에 누구인지와 한 줄 설명, 칸 아래에 어느 카메라인지."""
+    """2분할 장면의 바탕: 위에 제목(head)과 한 줄 설명, 칸 아래에 어느 카메라인지."""
     name, _, _, left, right = UNITS[unit]
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
-    d.text((PX[0], PY - 144), head or name, font=font(40, bold=True), fill=FG)
-    d.text((PX[0], PY - 80), text, font=font(26), fill=FG if head else DIM)
+    d.text((PX[0], PY - 144), head, font=font(40, bold=True), fill=FG)
+    d.text((PX[0], PY - 80), text, font=font(26), fill=FG)
     f = font(20)
-    d.text((W - 40 - d.textlength(corner, font=f), PY - 128), corner, font=f, fill=DIM)
+    if corner:
+        d.text((W - 40 - d.textlength(corner, font=f), PY - 128), corner, font=f, fill=DIM)
     for x, label in zip(PX, (left, right)):
         d.rectangle([x - 1, PY - 1, x + PW, PY + PH], outline=(40, 44, 52))
-        d.text((x, PY + PH + 14), f"{name} · {label}", font=f, fill=DIM)
+        d.text((x, PY + PH + 14), label, font=f, fill=DIM)
     d.text((W - 40 - d.textlength("실제 속도", font=f), PY + PH + 14), "실제 속도", font=f, fill=DIM)
     im.save(path)
 
 
 def pill(d: ImageDraw.ImageDraw, cx: float, y: float, text: str, size: int = 26):
+    """설명 글 상자. 글에 줄바꿈이 있으면 여러 줄로 적는다."""
     f = font(size, bold=True)
-    w, h = d.textlength(text, font=f) + 44, size + 26
+    lines = text.split("\n")
+    step = size + 12
+    w, h = max(d.textlength(line, font=f) for line in lines) + 44, step * len(lines) + 14
     x0 = min(max(cx - w / 2, 12), W - w - 12)
     d.rounded_rectangle([x0, y, x0 + w, y + h], radius=10, fill=(14, 16, 20, 238), outline=(236, 238, 242, 255))
-    d.text((x0 + 22, y + 12), text, font=f, fill=FG)
+    for k, line in enumerate(lines):
+        d.text((x0 + 22, y + 12 + k * step), line, font=f, fill=FG)
 
 
 def hud_overlay(path: Path, box=None, text: str = "", at=None, tag: str = "", ring=None):
@@ -224,11 +230,11 @@ def main():
         ffmpeg("-loop", "1", "-t", seconds, "-i", tmp / f"{name}.png", "-vf", f"fps={FPS},format=yuv420p", *ENC, out)
         add(out, seconds, note)
 
-    def split(unit: str, t0: float, t1: float, text: str, head: str = "", corner: str = "역할", sheet: bool = True):
+    def split(unit: str, t0: float, t1: float, text: str, head: str = "", corner: str = "", sheet: bool = True):
         """unit 의 두 카메라를 나란히: 모의 시각 t0 ~ t1."""
         k = len(parts)
         page = tmp / f"page{k:02d}.png"
-        split_page(page, unit, head, text, corner)
+        split_page(page, unit, head or ROLE[unit], text, corner)
         _, left, right, _, _ = UNITS[unit]
         t0 = max(t0, streams[left]["t0"])
         t1 = min(t1, streams[left]["t0"] + streams[left]["frames"] / FPS - 0.1)
@@ -244,7 +250,7 @@ def main():
         add(out, length, f"{unit:8s} {t0:6.1f} ~ {t1:6.1f}  {text}", sheet)
 
     def scene(unit: str, t0: float, t1: float, text: str, sheet: bool = False):
-        split(unit, t0, t1, text, head=UNITS[unit][0], corner=f"시나리오 · {clock_text(t0)}", sheet=sheet)
+        split(unit, t0, t1, text, head=UNITS[unit][0], corner=f"시나리오 {clock_text(t0)}", sheet=sheet)
 
     h1 = next(f for t, u, f, n in cam if u == "Hotdog1" and n.startswith("층 수색 시작"))
     h2 = next(f for t, u, f, n in cam if u == "Hotdog2" and n.startswith("층 수색 시작"))
@@ -253,39 +259,39 @@ def main():
         return
 
     # --- 시작 ---
-    card(tmp / "title.png", "Hotdog", "불이 난 10층 건물을 드론 한 대와 사족보행 로봇 두 대가 수색하고 진압한다")
+    card(tmp / "title.png", "Hotdog", "불이 난 10층 건물에서 드론 한 대와 사족보행 로봇 두 대가 불을 찾아 끕니다")
     still("title", 3.0, "시작")
 
     # --- 역할 ---
     fire_floor = when(cam, "드론", "화재 층 확인")
     split("drone", fire_floor, fire_floor + 12.0,
-          "건물 밖에서 1층부터 옥상까지 훑어, 불이 난 층과 불 · 연기 · 사람을 찾는다")
+          "1층부터 옥상까지 건물 밖을 훑으며 불이 난 층과 그 안의 불, 연기, 사람을 찾습니다")
     a = when(cam, "Hotdog1", "소화 시작", h1, 2)
     split("hotdog1", a - 7.0, when(cam, "Hotdog1", "불 꺼짐", h1, 2) + 2.0,
-          f"드론이 찾은 {h1}층을 맡는다. 방마다 살피고, 불을 보면 물대포로 끈다")
+          f"드론이 찾아 준 {h1}층을 맡았습니다. 방을 하나씩 살피다가 불이 보이면 물대포로 끕니다")
     a = when(cam, "Hotdog2", "소화 시작", h2, 3)
     split("hotdog2", a - 7.0, when(cam, "Hotdog2", "불 꺼짐", h2, 3) + 2.0,
-          f"{h2}층을 맡는다. 계단은 Hotdog1 과 차례로 쓰고, 사람을 보면 위치를 알리고 비켜 간다")
+          f"{h2}층을 맡았습니다. 계단은 Hotdog1과 번갈아 쓰고, 사람을 만나면 위치를 알린 뒤 비켜 갑니다")
 
     # --- 시나리오: 개시부터 임무 완료까지 ---
     start = when(cam, "드론", "정찰 시작")
-    scene("drone", start, min(start + 6.5, fire_floor), "시나리오 개시: 드론이 이륙해 외벽을 따라 올라간다")
+    scene("drone", start, min(start + 6.5, fire_floor), "시나리오를 시작합니다. 드론이 먼저 떠서 외벽을 따라 올라갑니다")
     go = when(cam, "Hotdog1", "임무 시작")
     floors = when(cam, "드론", "정찰 끝")
-    scene("drone", floors - 5.0, floors + 2.0, f"정찰 끝 ({floors - start:.0f}초): {h2}층과 {h1}층에 불")
-    scene("hotdog1", go - 1.0, go + 8.0, f"층을 나눈다: Hotdog1 은 {h1}층, Hotdog2 는 {h2}층")
+    scene("drone", floors - 5.0, floors + 2.0, f"드론이 {floors - start:.0f}초 만에 정찰을 마쳤습니다. 불이 난 곳은 {h2}층과 {h1}층입니다")
+    scene("hotdog1", go - 1.0, go + 8.0, f"Hotdog1이 {h1}층으로, Hotdog2가 {h2}층으로 출발합니다")
     waits = [t for t, u, f, n in cam if u == "Hotdog2" and n.startswith("사람을 기다림 (person")]
     if waits:
-        scene("hotdog2", waits[0] - 4.0, waits[0] + 6.0, "앞을 지나가는 사람이 있으면 서서 기다린다")
+        scene("hotdog2", waits[0] - 4.0, waits[0] + 6.0, "사람이 앞을 지나가면 멈춰서 기다립니다")
     a = when(cam, "Hotdog1", "계단 진입")
-    scene("hotdog1", a + 3.0, a + 13.0, "강화학습으로 배운 걸음으로 비상계단을 오른다", sheet=True)
+    scene("hotdog1", a + 3.0, a + 13.0, "비상계단은 강화학습으로 익힌 걸음으로 올라갑니다", sheet=True)
     a = when(cam, "Hotdog2", "소화 시작", h2, 1)
-    scene("hotdog2", a - 5.0, when(cam, "Hotdog2", "불 꺼짐", h2, 1) + 1.5, f"{h2}층: 불을 찾아 물대포로 끈다", sheet=True)
+    scene("hotdog2", a - 5.0, when(cam, "Hotdog2", "불 꺼짐", h2, 1) + 1.5, f"{h2}층에서 불을 찾아 물대포로 끕니다", sheet=True)
     a = when(cam, "Hotdog1", "소화 시작", h1, -1)
-    scene("hotdog1", a - 5.0, when(cam, "Hotdog1", "불 꺼짐", h1, -1) + 1.5, f"{h1}층: 마지막 불")
+    scene("hotdog1", a - 5.0, when(cam, "Hotdog1", "불 꺼짐", h1, -1) + 1.5, f"{h1}층에 남은 마지막 불을 끕니다")
     done = max(when(cam, "Hotdog1", "임무 완료"), when(cam, "Hotdog2", "임무 완료"))
     last = "hotdog1" if when(cam, "Hotdog1", "임무 완료") >= when(cam, "Hotdog2", "임무 완료") else "hotdog2"
-    scene(last, done - 7.0, done + 3.0, f"두 대 모두 출입구로 돌아와 임무 완료 ({clock_text(done)})", sheet=True)
+    scene(last, done - 7.0, done + 3.0, f"두 대 모두 출입구로 돌아왔습니다. 시작한 지 {int(done) // 60}분 {int(done) % 60}초 만입니다", sheet=True)
 
     # --- HUD ---
     if not args.no_hud:
@@ -321,23 +327,25 @@ def main():
         for k, (box, text, where) in enumerate(HUD_PARTS):
             ov = tmp / f"hud_part{k}.png"
             hud_overlay(ov, box=box, text=text, at=where)
-            hud_part(c + k * each, c + (k + 1) * each, ov, f"HUD: {text}", sheet=k == 3)
+            hud_part(c + k * each, c + (k + 1) * each, ov, "HUD: " + text.replace("\n", " "), sheet=k == 3)
         # 한 번 더: 개시 (실제 속도) → 빨리 감기 → 임무 완료 (실제 속도)
         c_start = at(when(hud, "드론", "정찰 시작"))
         c_done = min(at(max(when(hud, "Hotdog1", "임무 완료"), when(hud, "Hotdog2", "임무 완료"))), total - 3.0)
-        hud_overlay(tmp / "hud_go.png", tag="임무 개시 · 실제 속도", ring=(1470, 10, 1590, 54))
+        hud_overlay(tmp / "hud_go.png", tag="임무 개시 (실제 속도)", ring=(1470, 10, 1590, 54))
         hud_part(max(c_start - 2.5, 0.0), c_start + 6.0, tmp / "hud_go.png", "HUD: 임무 개시")
         hud_overlay(tmp / "hud_fast.png", tag=f"{args.speed:g}배속")
         hud_part(c_start + 6.0, c_done - 4.0, tmp / "hud_fast.png", f"HUD: {args.speed:g}배속", speed=args.speed, sheet=True)
-        hud_overlay(tmp / "hud_done.png", tag="임무 완료 · 실제 속도")
+        hud_overlay(tmp / "hud_done.png", tag="임무 완료 (실제 속도)")
         hud_part(c_done - 4.0, min(c_done + 4.0, total), tmp / "hud_done.png", "HUD: 임무 완료", sheet=True)
 
     # --- 끝 ---
     summary = args.summary
     if not summary:
         result = json.loads((src / "cams_result.json").read_text())
-        summary = (f"불 {result['fires_out']}곳 진화 · 화재 층의 사람 {result['people_found']}명 발견 · "
-                   f"{int(done) // 60}분 {int(done) % 60}초")
+        fires = (f"불 {result['fires_out']}곳을 모두 끄고" if result["fires_out"] == result["fires_total"]
+                 else f"불 {result['fires_total']}곳 가운데 {result['fires_out']}곳을 끄고")
+        summary = (f"{fires} 불이 난 층에서 사람 {result['people_found']}명을 찾았습니다. "
+                   f"{int(done) // 60}분 {int(done) % 60}초 걸렸습니다")
     card(tmp / "end.png", "임무 완료", summary, "github.com/jinw00ch01/Hotdog_Mujoco")
     still("end", 4.0, "끝")
 
