@@ -8,7 +8,7 @@ MissionRunner 가 Go2 에 하는 일을 드론에 한다. 드론과 Go2 가 한 
     while not scout.scan_done:
         scout.control()
         mission.control()           # Go2 는 그동안 서서 기다린다
-        mujoco.mj_step(model, data)
+        scene.step()                # mj_step 과, 움직이는 사람이 있으면 그 사람들
     floors = scout.fire_floors()    # Go2 가 갈 층
 """
 
@@ -109,7 +109,7 @@ class ScoutRunner:
         if d.time >= self.next_detect - 1e-9:
             self.next_detect = d.time + (WATCH_DT if self.scan_done else SCAN_DT)
             self.animator.update(d.time)
-            dets = [(s.kind, s.x, s.y, s.z, s.size, s.floor, s.outside) for s in self.detector.observe(d, self.cameras())]
+            dets = [(s.kind, s.x, s.y, s.z, s.size, s.floor, s.outside, s.track) for s in self.detector.observe(d, self.cameras())]
             self.frames += 1
         x, y, z = self.scene.drone.pos(d)
         self.out = o = self.core.step(d.time, float(x), float(y), float(z), dets)
@@ -138,7 +138,7 @@ class ScoutRunner:
     def step(self):
         """드론만 돌릴 때: 제어하고 물리 스텝 하나."""
         self.control()
-        mujoco.mj_step(self.scene.model, self.scene.data)
+        self.scene.step()
 
     def close(self):
         if hasattr(self.detector, "close"):
@@ -159,7 +159,11 @@ class ScoutRunner:
         people = [s for s in inside if s.kind == core.PERSON]
         plumes = [s for s in sights if s.outside]
         fires_ok, fires_extra, _ = match([f for f in sc.fires if not f.stairs], fires, 2.0)
-        people_ok, people_extra, _ = match(sc.people, people, 1.5)
+        # 추적 번호가 붙은 사람은 번호로 누구인지 안다 (걸어 다니는 사람은 본 자리가 처음 자리와 다르다)
+        known = {int(s.track) for s in people if 0 < s.track <= len(sc.people)}
+        loose = [s for s in people if not 0 < s.track <= len(sc.people)]
+        people_ok, people_extra, _ = match([p for i, p in enumerate(sc.people) if i + 1 not in known], loose, 1.5)
+        people_ok += len(known)
         plume_floors = sorted({int(s.floor) for s in plumes if s.floor > 0})
         return {
             "state": core.SCOUT_STATES[self.state], "scan_time": self.scan_time, "frames": self.frames,
@@ -171,6 +175,7 @@ class ScoutRunner:
             "smokes_seen": len(smokes),
             "people_seen": len(people), "people_matched": people_ok, "people_extra": people_extra,
             "people_total": len(sc.people),
+            "movers_seen": sum(1 for t in known if sc.people[t - 1].moving),
             "people_on_roof": sum(1 for s in people if s.floor > cfg.floors),
             "plumes_seen": len(plumes), "plumes_total": len(sc.plumes), "plume_floors": plume_floors,
             "floors": [{"floor": int(f.floor), "fires": int(f.fires), "smokes": int(f.smokes),

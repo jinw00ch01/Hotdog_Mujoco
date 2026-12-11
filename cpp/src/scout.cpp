@@ -88,10 +88,18 @@ Scout::Leg Scout::watch_leg() const {
 }
 
 Sighting* Scout::associate(const ScoutDetection& d) {
+  // 추적 번호가 붙은 사람은 번호로 짝짓는다: 걸어 다니는 사람을 다른 자리, 다른 층에서 다시 보아도 한 사람이다
+  const bool tracked = d.kind == Kind::Person && d.track > 0;
+  if (tracked) {
+    for (Sighting& s : sightings_) {
+      if (s.kind == Kind::Person && s.track == d.track) return &s;
+    }
+  }
   Sighting* best = nullptr;
   double best_d = 1e9;
   for (Sighting& s : sightings_) {
     if (s.kind != d.kind || s.outside != d.outside) continue;
+    if (tracked && s.track > 0) continue;
     double dd, radius;
     if (d.outside) {                       // 창밖 연기: 외벽을 따라 가로 자리만 본다
       dd = std::abs(s.x - d.x);
@@ -132,10 +140,16 @@ void Scout::absorb(const ScoutInput& in) {
       n.outside = d.outside;
       n.floor = d.outside ? 0 : d.floor;
       n.x = d.x, n.y = d.y, n.z = d.z, n.size = d.size;
+      n.track = d.kind == Kind::Person ? d.track : 0;
       n.first_seen = now_;
       sightings_.push_back(n);
       s = &sightings_.back();
+    } else if (s->track > 0 && s->track == d.track) {
+      s->x = d.x, s->y = d.y, s->z = d.z;               // 걸어 다닐 수 있다: 마지막으로 본 자리와 층
+      s->floor = d.floor;
+      s->size = std::max(s->size, d.size);
     } else {
+      if (s->kind == Kind::Person && s->track == 0) s->track = d.track;
       // 크게 보일수록 온전히 본 것이다: 지금까지 가장 온전한 모습이면 크게 믿는다 (임무 쪽 Mission::absorb 와 같다)
       const double q = s->size > 1e-6 ? std::min(d.size / s->size, 1.0) : 1.0;
       double w = q * q / std::min(s->frames + 1, 10);

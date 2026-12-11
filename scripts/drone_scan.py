@@ -75,7 +75,7 @@ def run(seed, args, verbose: bool) -> dict:
     while d.time < args.timeout:
         scout.control()
         walk.step(d, 0.0, 0.0)
-        mujoco.mj_step(m, d)
+        scene.step()
         if video:
             video.maybe_frame(d)
         if shots and shots[0](d):

@@ -24,13 +24,14 @@ import numpy as np
 from ..mission.core import FIRE, PERSON, SMOKE, Detection
 from ..render import FilamentRenderer, SegmentationRenderer
 from ..scene import Scene, all_water_geoms
-from ..world.hazards import flame_names, smoke_names
+from ..world.hazards import flame_names, person_bodies, smoke_names
 
 WIDTH, HEIGHT = 640, 360
 MIN_PIXELS = {FIRE: 40, SMOKE: 1000, PERSON: 80}       # 이보다 적게 찍히면 못 본 것으로 친다
 SMOKE_MIN_SIZE = 1.0                                   # 연기는 이만큼(반지름, m)은 보여야 위치를 믿는다
 MAX_RANGE = {FIRE: 10.0, SMOKE: 9.0, PERSON: 8.0}      # 이보다 멀면 믿지 않는다 (m)
 SAMPLES = 300                                          # 개체 하나에서 깊이를 재는 픽셀 수
+UPRIGHT_HEIGHT = 0.9                                   # 사람의 보이는 부분이 바닥에서 이만큼 넘게 올라와 있으면 서 있는 사람이다 (m)
 LABELS = {FIRE: "FIRE", SMOKE: "SMOKE", PERSON: "PERSON"}
 COLORS = {FIRE: (255, 70, 40), SMOKE: (170, 170, 180), PERSON: (60, 150, 255)}
 
@@ -50,12 +51,18 @@ class Seen:
     floor: int = 0                     # 있는 층 (옥상은 꼭대기 층 + 1)
     camera: str = ""                   # 찍은 카메라 이름
     outside: bool = False              # 건물 밖에 있는 것 (창밖으로 새는 연기)
+    track: int = 0                     # 사람: 같은 사람이면 같은 번호 (아래 CameraDetector 설명)
+    upright: bool = False              # 사람: 서 있거나 걷는 사람 (보이는 부분이 바닥에서 UPRIGHT_HEIGHT 넘게 올라와 있다)
 
     def detection(self) -> Detection:
-        return Detection(self.kind, self.x, self.y, self.z, self.size)
+        return Detection(self.kind, self.x, self.y, self.z, self.size, self.track, self.upright)
 
 
 class CameraDetector:
+    """사람에게는 추적 번호를 붙인다: 걸어 다니는 사람을 다른 곳에서 다시 보아도 같은 사람으로 세기 위한 것이다.
+    번호는 세그멘테이션이 알려 준 개체에서 그대로 나온다 (얼굴 · 옷으로 같은 사람을 알아보는 재식별을 대신하는 자리 채움).
+    """
+
     def __init__(self, scene: Scene, width: int = WIDTH, height: int = HEIGHT, camera: str | None = None):
         self.scene, self.width, self.height = scene, width, height
         m = scene.model
@@ -67,24 +74,26 @@ class CameraDetector:
         # geom 번호 → 개체 번호 (불꽃 · 연기 · 사람이 아니면 -1). 맨 앞 칸은 "아무것도 없음"(-1) 자리다.
         self.kinds: list[int] = []
         self.names: list[str] = []
+        self.tracks: list[int] = []
         self._lut = np.full(m.ngeom + 1, -1, dtype=np.int32)
         sc = scene.scenario
         for f in sc.fires:              # 불꽃과 잉걸불만 불로 친다 (그을음 자국은 꺼진 뒤에도 남는다)
             self._add(FIRE, f.name, flame_names(f))
         for s in sc.smokes:
             self._add(SMOKE, s.name, smoke_names(s))
-        for p in sc.people:
-            body = m.body(p.name).id
-            self._add(PERSON, p.name, [m.geom(g).name for g in range(m.ngeom) if m.geom_bodyid[g] == body])
+        for i, p in enumerate(sc.people):       # 걷는 사람은 몸통과 팔다리가 따로 된 body 다
+            bodies = person_bodies(m, p.name)
+            self._add(PERSON, p.name, [m.geom(g).name for g in range(m.ngeom) if m.geom_bodyid[g] in bodies], i + 1)
         self.last: list[Seen] = []          # 가장 최근 그림에서 찾은 것들
         self.seen: set[str] = set()         # 지금까지 한 번이라도 감지된 것의 이름
         self.frames = 0
 
-    def _add(self, kind: int, name: str, geoms: list[str]):
+    def _add(self, kind: int, name: str, geoms: list[str], track: int = 0):
         m = self.scene.model
         index = len(self.kinds)
         self.kinds.append(kind)
         self.names.append(name)
+        self.tracks.append(track)
         for g in geoms:
             gid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, g)
             if gid >= 0:
@@ -148,7 +157,9 @@ class CameraDetector:
             x, y, size = self._locate(kind, p, pos)
             if kind == SMOKE and size < SMOKE_MIN_SIZE:
                 continue                # 문틈으로 귀퉁이만 보인 연기는 중심을 알 수 없다
-            out.append(Seen(kind, self.names[k], x, y, zmid, size, box, count, dist, floor, self.cam_name))
+            upright = kind == PERSON and float(np.percentile(p[:, 2], 98)) > z0 + UPRIGHT_HEIGHT
+            out.append(Seen(kind, self.names[k], x, y, zmid, size, box, count, dist, floor, self.cam_name,
+                            track=self.tracks[k], upright=upright))
             self.seen.add(self.names[k])
         self.last = out
         return out

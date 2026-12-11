@@ -811,6 +811,22 @@ static void test_scout() {
   }
   CHECK((scout.fire_floors() == std::vector<int>{6, 8}));
   CHECK(scout.sightings().back().confirmed && scout.sightings().back().floor == 4);
+  // 추적 번호가 붙은 사람은 걸어서 다른 자리, 다른 층에서 다시 보여도 한 사람이다. 번호가 다르면 가까이 있어도 두 사람이다
+  const std::size_t before = scout.sightings().size();
+  for (int k = 0; k < 12; ++k) {
+    ScoutDetection walker[2];
+    walker[0].kind = Kind::Person, walker[0].size = 0.35, walker[0].track = 7;
+    walker[0].x = 3.0 + 0.5 * k, walker[0].y = 2.0, walker[0].floor = k < 6 ? 5 : 4, walker[0].z = 2.7 * walker[0].floor - 1.5;
+    walker[1] = walker[0];
+    walker[1].x += 0.3, walker[1].track = 8;
+    ScoutInput in;
+    in.time = t + 3.0 + 0.2 * k, in.x = x, in.y = y, in.z = z;
+    in.det = walker, in.n_det = 2, in.det_fresh = true;
+    scout.step(in);
+  }
+  CHECK(scout.sightings().size() == before + 2);
+  const Sighting& w = scout.sightings()[before];
+  CHECK(w.track == 7 && w.floor == 4 && std::abs(w.x - 8.5) < 1e-9 && w.confirmed);
 }
 
 // 로봇 두 대. 층 여섯짜리 가짜 건물에서 저마다 맡은 층을 수색하고 돌아온다. 가짜 로봇은 평면에서 움직이는 점이라
@@ -1090,6 +1106,221 @@ static void test_team() {
   }
 }
 
+// --- 걸어 다니는 사람 ----------------------------------------------------------------
+//
+// 가짜 사람: a 와 b 사이를 오간다 (같으면 서 있는다). 사람도 로봇을 본다: 가는 쪽 1 m 안에 로봇이 있으면 선다.
+// leave 를 주면 그때까지 a 에 서 있다가 b 로 가서 머문다.
+struct FakeWalker {
+  int id;
+  Vec2 a, b;
+  double leave;
+  double speed = 1.0;
+  int floor = 1;
+  Vec2 pos, vel;
+  int dir = 1;
+  FakeWalker(int id_, Vec2 a_, Vec2 b_, double leave_ = -1.0) : id(id_), a(a_), b(b_), leave(leave_), pos(a_) {}
+  void step(Vec2 robot, bool robot_here, double t, double dt) {
+    vel = {0.0, 0.0};
+    if (t < leave) return;
+    const Vec2 d = (dir > 0 ? b : a) - pos;
+    if (norm(d) < 0.05) {
+      if (leave < 0.0) dir = -dir;
+      return;
+    }
+    const Vec2 u = d * (1.0 / norm(d));
+    const Vec2 r = robot - pos;
+    if (robot_here && norm(r) < 1.0 && r.x * u.x + r.y * u.y > 0.0) return;
+    vel = u * speed;
+    pos = pos + vel * dt;
+  }
+};
+
+struct PeopleResult {
+  State end = State::Idle;
+  double closest = 1e9;            // 로봇과 사람이 가장 가까웠던 거리
+  double waited = 0.0;             // 사람을 기다리며 서 있은 시간
+  double zone_enter = -1.0;        // 1층 계단 앞 구역에 처음 들어선 때
+  double stairs_start = -1.0;      // 처음 계단에 들어선 때
+  int waits = 0, skipped = 0, bad = 0;
+  int deferred = 0, gave_up = 0, fires_out = 0;
+  std::vector<Object> people;
+};
+
+// kTwoRooms 에서 임무를 돌린다. 살필 곳은 왼쪽 방과 오른쪽 방에 하나씩. top 이 2 면 2층만 수색한다.
+// stair_person: 이때까지 계단 안에 사람이 보인다 (음수면 없다). hop: 첫 계단에 들어설 때 사람들을 2층으로 옮긴다.
+// fire: 1층의 이 자리에 불이 있다 (물을 1.5초 맞으면 꺼진다).
+// tracker: 사람 추적기가 있다 (없으면 movers 를 주지 않는다. 감지기가 본 사람만 안다).
+static PeopleResult run_people(MissionConfig cfg, int top, std::vector<FakeWalker> walkers, double stair_person = -1.0,
+                               bool hop = false, const Vec2* fire = nullptr, bool tracker = true) {
+  const Ascii a(kTwoRooms);
+  cfg.floors = cfg.top_floor = top;
+  cfg.return_home = false;
+  Mission mission(cfg);
+  for (int f = 1; f <= top; ++f) {
+    mission.set_floor_map(f, a.map());
+    mission.set_viewpoints(f, {{Ascii::at(3, 8), true, 0}, {Ascii::at(18, 2), true, 0}});
+  }
+  const Vec2 a_foot = Ascii::at(20, 8), a_top = Ascii::at(21.5, 8), b_top = Ascii::at(21.5, 9.5),
+             b_foot = Ascii::at(20, 9.5);
+  mission.set_stairs(a_foot, a_top, b_top, b_foot);
+  mission.set_stair_zone(Ascii::at(20.8, 7.0), Ascii::at(22.5, 10.4));
+  const Vec2 home = Ascii::at(1.5, 1.5), front = (a_foot + b_foot) * 0.5;
+  mission.set_home(home);
+  mission.set_targets({top});
+  Robot robot{home, 0.0};
+  mission.start(1, robot.pos, 0.0);
+
+  PeopleResult res;
+  const double dt = 0.02, H = 2.7;
+  double fire_hp = 1.5;
+  Output out;
+  for (int step = 0; step < 60000; ++step) {
+    const double t = step * dt;
+    const int floor = mission.floor();
+    const GridMap* map = mission.map(floor);
+    for (FakeWalker& w : walkers) w.step(robot.pos, w.floor == floor, t, dt);
+    Input in;
+    in.time = t;
+    in.x = robot.pos.x;
+    in.y = robot.pos.y;
+    in.z = 0.3 + H * (floor - 1);
+    in.yaw = robot.yaw;
+    std::vector<Mover> movers;
+    std::vector<Detection> det;
+    in.det_fresh = step % 5 == 0;
+    for (const FakeWalker& w : walkers) {
+      if (w.floor != floor || !map->sight(robot.pos, w.pos)) continue;
+      const Vec2 d = w.pos - robot.pos;
+      res.closest = std::min(res.closest, norm(d));
+      if (tracker && norm(d) < 7.0) movers.push_back({w.id, w.pos.x, w.pos.y, H * (floor - 1), w.vel.x, w.vel.y});
+      if (in.det_fresh && norm(d) < 6.0 && std::fabs(wrap(std::atan2(d.y, d.x) - robot.yaw)) < 0.9) {
+        det.push_back({Kind::Person, w.pos.x, w.pos.y, 0.3, 0.35, w.id, true});
+      }
+    }
+    if (t < stair_person) movers.push_back({99, a_top.x, a_top.y, H * (floor - 1) + 0.9, 0.0, 0.0});
+    if (fire != nullptr && fire_hp > 0.0 && floor == 1 && in.det_fresh) {
+      const Vec2 d = *fire - robot.pos;
+      if (norm(d) < 6.0 && std::fabs(wrap(std::atan2(d.y, d.x) - robot.yaw)) < 0.9 && map->sight(robot.pos, *fire)) {
+        det.push_back({Kind::Fire, fire->x, fire->y, 0.4, 0.5});
+      }
+    }
+    in.movers = movers.data();
+    in.n_movers = static_cast<int>(movers.size());
+    in.tracking = tracker;
+    in.det = det.data();
+    in.n_det = static_cast<int>(det.size());
+    out = mission.step(in);
+    robot.move(out.cmd, dt);
+    if (out.spray && fire != nullptr && floor == 1) {
+      const Vec2 d = *fire - robot.pos;
+      if (norm(d) < 4.0 && std::fabs(wrap(std::atan2(d.y, d.x) - (robot.yaw + out.pan))) < 0.2) fire_hp -= dt;
+    }
+    if (out.waiting_person) res.waited += dt;
+    if (res.zone_enter < 0.0 && floor == 1 && dist(robot.pos, front) < cfg.front_radius) res.zone_enter = t;
+    Event e;
+    while (mission.poll_event(e)) {
+      switch (e.type) {
+        case EventType::PersonWait: ++res.waits; break;
+        case EventType::ViewpointSkipped: ++res.skipped; break;
+        case EventType::FireDeferred: ++res.deferred; break;
+        case EventType::FireGiveUp: ++res.gave_up; break;
+        case EventType::FireOut: ++res.fires_out; break;
+        case EventType::StairsStart:
+          if (res.stairs_start < 0.0) {
+            res.stairs_start = t;
+            if (hop) {
+              for (FakeWalker& w : walkers) {
+                w.floor = 2;
+                w.pos = w.a = w.b = Ascii::at(14, 8);
+              }
+            }
+          }
+          break;
+        case EventType::Failed:
+        case EventType::Stuck: ++res.bad; break;
+        default: break;
+      }
+    }
+    if (out.state == State::Done || out.state == State::Failed) break;
+  }
+  res.end = out.state;
+  for (const Object& o : mission.objects()) {
+    if (o.kind == Kind::Person) res.people.push_back(o);
+  }
+  return res;
+}
+
+static void test_people() {
+  std::printf("people\n");
+  MissionConfig cfg;
+  // 오른쪽 방에서 로봇이 갈 길을 가로질러 오가는 사람: 그 앞에서 서거나 돌아가고, 닿지 않는다
+  {
+    const PeopleResult r = run_people(cfg, 1, {{1, Ascii::at(14, 1), Ascii::at(14, 9)}});
+    CHECK(r.end == State::Done);
+    CHECK(r.closest > 0.6);
+    CHECK(r.skipped == 0 && r.bad == 0);
+    CHECK(r.people.size() == 1 && r.people[0].upright && r.people[0].moving && r.people[0].track == 1);
+  }
+  // 갈 길 바로 옆에 서 있는 사람: 오래 서 있지 않고 돌아서 간다. 서 있는 사람에게는 지도에 금지 구역을 두지 않는다
+  {
+    const PeopleResult r = run_people(cfg, 1, {{2, Ascii::at(14, 3), Ascii::at(14, 3)}});
+    CHECK(r.end == State::Done);
+    CHECK(r.closest > 0.7);
+    CHECK(r.waited < 3.0);
+    CHECK(r.skipped == 0 && r.bad == 0);
+    CHECK(r.people.size() == 1 && r.people[0].upright && !r.people[0].moving && r.people[0].keepout < 0);
+  }
+  // 사람 추적기가 없으면 (감지기만 있으면) 서 있는 사람도 지도에 금지 구역으로 두고 돌아간다
+  {
+    const PeopleResult r = run_people(cfg, 1, {{2, Ascii::at(14, 3), Ascii::at(14, 3)}}, -1.0, false, nullptr, false);
+    CHECK(r.end == State::Done);
+    CHECK(r.closest > 0.6);
+    CHECK(r.waits == 0 && r.skipped == 0 && r.bad == 0);
+    CHECK(r.people.size() == 1 && r.people[0].upright && r.people[0].keepout >= 0);
+  }
+  // 하나뿐인 문을 40초 동안 막고 서 있는 사람: 그 앞에서 기다리다가 문 너머의 살필 곳을 건너뛴다.
+  // (수색을 마치면 계단 앞으로 가는데 그 길도 이 문이다. 사람이 비킨 뒤에 지나가서 임무를 마친다)
+  {
+    const PeopleResult r = run_people(cfg, 1, {{3, Ascii::at(11, 5.5), Ascii::at(14, 9), 40.0}});
+    CHECK(r.end == State::Done);
+    CHECK(r.closest > 0.7);
+    CHECK(r.skipped == 1 && r.waits >= 1 && r.bad == 0);
+    CHECK(r.waited > cfg.person_timeout - 2.0);
+  }
+  // 문 너머 방에 불이 있는데 문간에 사람이 서 있다: 그 불을 포기하지 않고 미뤄 둔다. 사람이 비키면 (50초) 들어가서
+  // 살필 곳을 보고, 미뤘던 불도 끈다
+  {
+    const Vec2 fire = Ascii::at(16, 6);
+    const PeopleResult r = run_people(cfg, 1, {{5, Ascii::at(11, 5.5), Ascii::at(14, 1), 50.0}}, -1.0, false, &fire);
+    CHECK(r.end == State::Done && r.bad == 0);
+    CHECK(r.deferred == 1 && r.gave_up == 0 && r.fires_out == 1 && r.skipped == 0);
+    CHECK(r.closest > 0.7);
+  }
+  // 사람이 끝내 비키지 않으면 (400초) 세 번 미뤘다가 포기한다. 영영 기다리지는 않는다
+  {
+    const Vec2 fire = Ascii::at(16, 6);
+    const PeopleResult r = run_people(cfg, 1, {{6, Ascii::at(11, 5.5), Ascii::at(14, 1), 400.0}}, -1.0, false, &fire);
+    CHECK(r.end == State::Done && r.bad == 0);
+    CHECK(r.deferred == cfg.person_retries && r.gave_up == 1 && r.fires_out == 0);
+  }
+  // 계단: 계단 앞 구역에 들어서면 정해진 시간만큼 머문 뒤에 계단으로 간다 (그동안 계단 안의 사람이 다 나온다)
+  cfg.stair_hold_up = 6.0;
+  const PeopleResult free = run_people(cfg, 2, {{4, Ascii::at(5, 3), Ascii::at(5, 3)}}, -1.0, true);
+  CHECK(free.end == State::Done && free.bad == 0);
+  CHECK(free.zone_enter > 0.0 && free.stairs_start - free.zone_enter >= cfg.stair_hold_up);
+  CHECK(free.stairs_start - free.zone_enter < cfg.stair_hold_up + 12.0);
+  CHECK(free.waited > cfg.stair_hold_up - 1.0 && free.waits >= 1);
+  // 1층에서 본 사람을 2층에서 다시 보면 같은 사람이다 (추적 번호). 걸어 다니는 사람으로 적고, 마지막으로 본 층을 적는다
+  CHECK(free.people.size() == 1 && free.people[0].moving && free.people[0].floor == 2 && free.people[0].track == 4);
+  // 머물 시간이 지났어도 계단 안에 사람이 보이면 들어서지 않는다. 안 보이게 되고 stair_clear 가 지나야 올라간다
+  {
+    const double until = free.stairs_start + 15.0;
+    const PeopleResult r = run_people(cfg, 2, {}, until);
+    CHECK(r.end == State::Done && r.bad == 0);
+    CHECK(r.stairs_start >= until + cfg.stair_clear - 0.05 && r.stairs_start < until + cfg.stair_clear + 2.0);
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc == 6) {                         // 두 대 시험 한 가지를 풀어서 본다: 0번의 층들, 1번의 층들, hp0, hp1, stale
     auto parse = [](const char* s) {
@@ -1116,6 +1347,7 @@ int main(int argc, char** argv) {
   test_mission();
   test_mission_targets();
   test_team();
+  test_people();
   test_merge_fires();
   test_stairs_stall();
   test_fall_and_aim();

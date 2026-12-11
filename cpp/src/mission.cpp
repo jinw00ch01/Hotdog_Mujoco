@@ -14,6 +14,7 @@ constexpr double kStairReach = 0.25;       // 계단 경로의 점에 닿았다�
 constexpr double kStandReach = 0.25;
 constexpr double kFrontEnter = 0.6;        // 계단 앞 구역의 이만큼 밖에서 차지를 얻는다 (못 얻으면 여기서 기다린다) (m)
 constexpr double kFrontLeave = 0.9;        // 이만큼 밖으로 나가면 차지를 놓는다 (m)
+constexpr double kWalkingSpeed = 0.25;     // 사람이 이보다 빠르면 걷고 있는 것으로 본다 (m/s)
 
 double association_radius(Kind kind) {
   switch (kind) {
@@ -140,6 +141,11 @@ void Mission::start(int floor, Vec2 pos, double time) {
   waiting_ = wait_emitted_ = false;
   wait_t0_ = -1.0;
   peer_replan_t_ = -1e9;
+  movers_.clear();
+  tracking_ = false;
+  mouth_t0_ = person_t0_ = -1.0;
+  stair_person_t_ = person_replan_t_ = person_last_ = -1e9;
+  waiting_person_ = person_emitted_ = person_skip_ = false;
   for (auto& [f, fd] : floors_) {
     (void)f;
     fd.done_emitted = false;
@@ -186,10 +192,18 @@ Object* Mission::find(int id) {
 }
 
 Object* Mission::associate(const Detection& d) {
+  // 사람은 인식기가 추적 번호를 붙여 준다: 걸어 다니는 사람은 다른 층에서 다시 보아도 같은 사람으로 센다
+  const bool tracked = d.kind == Kind::Person && d.track > 0;
+  if (tracked) {
+    for (Object& o : objects_) {
+      if (o.kind == Kind::Person && o.track == d.track) return &o;
+    }
+  }
   Object* best = nullptr;
   double best_d = 1e9;
   for (Object& o : objects_) {
     if (o.kind != d.kind || o.floor != floor_) continue;
+    if (tracked && o.track > 0) continue;                // 번호가 다르면 다른 사람이다
     const double radius = d.kind == Kind::Fire ? fire_radius(o.size, d.size) : association_radius(d.kind);
     const double dd = dist(o.pos, {d.x, d.y});
     if (dd < radius && dd < best_d) {
@@ -241,6 +255,8 @@ void Mission::merge_fires(int id) {
 
 void Mission::set_keepout(Object& o) {
   if (o.kind == Kind::Smoke || o.stairs) return;         // 계단실은 지도에서 이미 막힌 곳이다
+  if (o.upright && tracking_) return;                    // 서 있거나 걷는 사람은 보일 때마다 피한다 (avoid_people).
+                                                         // 사람 추적기가 없으면 그럴 수 없으니 지도에 둔다
   GridMap& map = floors_[o.floor].map;
   if (!map.valid()) return;
   if (o.keepout >= 0) map.remove_keepout(o.keepout);
@@ -273,6 +289,10 @@ void Mission::absorb(const Input& in) {
       n.stairs = in_stair_zone(n.pos);
       n.first_seen = n.last_seen = now_;
       n.hits = 1;
+      n.track = d.kind == Kind::Person ? d.track : 0;
+      const double speed = n.track > 0 ? mover_speed(n.track) : -1.0;
+      n.upright = d.kind == Kind::Person && (d.upright || speed >= 0.0);
+      n.moving = speed > kWalkingSpeed;
       set_keepout(n);
       objects_.push_back(n);
       emit(found_event(d.kind), floor_, n.id, n.pos);
@@ -280,6 +300,24 @@ void Mission::absorb(const Input& in) {
     }
     const int id = o->id;
     o->last_seen = now_;
+    if (o->kind == Kind::Person) {
+      if (o->track == 0) o->track = d.track;
+      if (d.upright && !o->upright) {                    // 처음에는 일부만 보여 쓰러진 사람으로 알았다
+        clear_keepout(*o);
+        o->upright = true;
+      }
+      // 다른 층에서, 또는 멀리 떨어진 곳에서 다시 보였으면 걸어 다니는 사람이다
+      if (o->track > 0 && (o->floor != floor_ || dist(o->pos, {d.x, d.y}) > association_radius(Kind::Person))) {
+        clear_keepout(*o);
+        o->moving = o->upright = true;
+      }
+      if (o->upright) {                                  // 마지막으로 본 곳만 적어 둔다
+        o->pos = {d.x, d.y};
+        o->z = d.z;
+        o->floor = floor_;
+        continue;
+      }
+    }
     o->hits = std::min(o->hits + 1, 10);                 // 처음 몇 번은 평균을 내며 위치를 다듬는다
     // 크게 보일수록 온전히 본 것이다. 지금까지 가장 온전한 모습이면 크게 믿고, 일부만 보인 것은 조금만 믿는다.
     const double q = o->size > 1e-6 ? std::min(d.size / o->size, 1.0) : 1.0;
@@ -303,13 +341,15 @@ void Mission::absorb(const Input& in) {
   }
 }
 
-Object* Mission::pick_fire() {
+// deferred: 사람이 길을 막아 미뤄 둔 불도 고른다 (그 층을 떠나기 전에는 기다리지 않고 다시 가 본다)
+Object* Mission::pick_fire(bool deferred) {
   Object* best = nullptr;
   // 다른 로봇이 맡은 층에서는 계단 앞을 막는 불만 끈다. 나머지는 그 로봇의 일이다
   const bool theirs = std::find(peer_floors_.begin(), peer_floors_.end(), floor_) != peer_floors_.end();
   for (Object& o : objects_) {
     if (o.kind != Kind::Fire || o.floor != floor_ || o.status != Status::Active || o.stairs) continue;
     if (theirs && dist(o.pos, front_center()) > cfg_.front_radius + 1.0) continue;
+    if (!deferred && o.retry_at > now_) continue;
     if (best == nullptr || dist(o.pos, pos_) < dist(best->pos, pos_)) best = &o;
   }
   return best;
@@ -325,18 +365,34 @@ Object* Mission::pick_stair_fire() {
 
 // --- 걷기 ----------------------------------------------------------------------
 
+// 같은 층에 있는 다른 로봇과 지금 보이는 사람은 길을 찾는 동안만 지도에 금지 구역으로 넣는다 (움직이는 것이라 지도에
+// 박아 둘 수 없다). 걷는 사람은 조금 뒤에 있을 자리도 같이 넣는다. goal 을 덮는 것은 넣지 않는다 (goal 이 없으면 모두 넣는다).
+// 돌려주는 번호들은 쓰고 나서 remove_keepout 으로 지운다.
+std::vector<int> Mission::add_traffic_discs(GridMap& map, const Vec2* goal) {
+  std::vector<int> discs;
+  auto covers = [&](Vec2 q, double r) { return goal != nullptr && dist(q, *goal) < r + cfg_.robot_radius + 0.1; };
+  for (const Peer& p : peers_) {
+    const Vec2 q{p.x, p.y};
+    if (!same_floor(p) || p.claim_lo != p.claim_hi || covers(q, cfg_.peer_radius)) continue;
+    discs.push_back(map.add_keepout(q, cfg_.peer_radius));
+  }
+  for (const Mover& p : movers_) {
+    const Vec2 q{p.x, p.y}, v{p.vx, p.vy};
+    const bool walking = norm(v) > kWalkingSpeed;
+    const double r = walking ? cfg_.person_radius : cfg_.person_still_radius;
+    if (!same_level(p) || covers(q, r)) continue;
+    discs.push_back(map.add_keepout(q, r));
+    const Vec2 lead = q + v * 0.9;
+    if (walking && !covers(lead, r)) discs.push_back(map.add_keepout(lead, r));
+  }
+  return discs;
+}
+
 bool Mission::go_to(Vec2 goal, double reach) {
   GridMap& map = floors_[floor_].map;
   std::vector<Vec2> path;
-  // 같은 층에 있는 다른 로봇은 길을 찾는 동안만 금지 구역으로 넣는다. 목표를 덮는 로봇은 넣지 않고, 넣어서 길이
-  // 없으면 빼고 다시 찾는다 (그때는 가다가 그 로봇 앞에서 기다린다: traffic).
-  std::vector<int> discs;
-  const double cover = cfg_.peer_radius + cfg_.robot_radius + 0.1;
-  for (const Peer& p : peers_) {
-    const Vec2 q{p.x, p.y};
-    if (!same_floor(p) || p.claim_lo != p.claim_hi || dist(q, goal) < cover) continue;
-    discs.push_back(map.add_keepout(q, cfg_.peer_radius));
-  }
+  // 다른 로봇이나 사람을 넣어서 길이 없으면 빼고 다시 찾는다 (그때는 가다가 그 앞에서 기다린다: traffic)
+  const std::vector<int> discs = add_traffic_discs(map, &goal);
   bool ok = plan(map, pos_, goal, plan_, path);
   for (int id : discs) map.remove_keepout(id);
   if (!ok && !discs.empty()) ok = plan(map, pos_, goal, plan_, path);
@@ -396,6 +452,10 @@ void Mission::finish_floor() {
 void Mission::leave_floor() {
   have_goal_ = false;
   if (floor_ < last_target()) {
+    if (!stairs_clear()) {               // 계단 안에 사람이 보인다: 다 지나갈 때까지 기다린다 (다음 틱에 다시 본다)
+      wait_for_person(0);
+      return;
+    }
     // 위층 계단 앞까지 비어 있어야 올라간다. 아니면 계단 앞에 선 채로 기다린다 (다음 틱에 다시 묻는다)
     if (!peers_.empty() && !try_claim(floor_, floor_ + 1, +1)) return;
     FollowParams fp;
@@ -447,8 +507,27 @@ Command Mission::do_search() {
     return {};
   }
   if (!is_target(floor_)) {              // 지나가는 층에서 우연히 본 불을 끄고 난 뒤: 수색은 하지 않고 계단으로
-    finish_floor();
+    if (Object* fire = pick_fire(true)) {
+      begin_approach(*fire);
+    } else {
+      finish_floor();
+    }
     return {};
+  }
+  if (person_skip_) {                    // 살필 곳으로 가는 길을 사람이 오래 막고 서 있다
+    person_skip_ = false;
+    person_t0_ = -1.0;
+    if (have_goal_ && vp_ >= 0) {
+      const bool near = dist(pos_, fd.vps[vp_].pos) < 2.0;
+      have_goal_ = false;
+      recover_count_ = 0;
+      if (near && fd.vps[vp_].scan) {    // 가까이 왔으면 여기서 둘러본다
+        begin_scan();
+      } else {
+        skip_viewpoint();
+      }
+      return {};
+    }
   }
   if (!have_goal_) {
     vp_ = -1;
@@ -459,7 +538,11 @@ Command Mission::do_search() {
       }
     }
     if (vp_ < 0) {
-      finish_floor();
+      if (Object* fire = pick_fire(true)) {      // 미뤄 둔 불이 있으면 층을 떠나기 전에 다시 가 본다
+        begin_approach(*fire);
+      } else {
+        finish_floor();
+      }
       return {};
     }
     if (!go_to(fd.vps[vp_].pos, kViewpointReach)) {
@@ -516,8 +599,18 @@ Command Mission::do_scan() {
 
 // --- 불 끄기 -------------------------------------------------------------------
 
-bool Mission::pick_standoff(const Object& fire, Vec2& out) const {
-  const GridMap& map = floors_.at(floor_).map;
+// 불을 끌 자리를 고른다. 다른 로봇과 보이는 사람이 막고 있는 자리는 고르지 않는다: 그 너머의 자리를 골랐다가는 사람이
+// 비킬 때까지 서 있게 된다. 그렇게 해서 고를 자리가 없으면 그들을 빼고 고른다 (그때는 가다가 기다린다).
+bool Mission::pick_standoff(const Object& fire, Vec2& out) {
+  GridMap& map = floors_[floor_].map;
+  const std::vector<int> discs = add_traffic_discs(map, nullptr);
+  bool ok = pick_standoff_in(map, fire, out);
+  for (int id : discs) map.remove_keepout(id);
+  if (!ok && !discs.empty()) ok = pick_standoff_in(map, fire, out);
+  return ok;
+}
+
+bool Mission::pick_standoff_in(const GridMap& map, const Object& fire, Vec2& out) const {
   const Flood fl = flood(map, pos_, plan_);
   if (fl.start < 0) return false;
   double best = 1e18;
@@ -564,6 +657,12 @@ Command Mission::do_approach() {
   if (fire == nullptr || fire->status != Status::Active) {
     state_ = State::Search;
     have_goal_ = false;
+    return {};
+  }
+  if (person_skip_) {                    // 불로 가는 길을 사람이 오래 막고 서 있다
+    person_skip_ = false;
+    person_t0_ = -1.0;
+    defer(*fire);
     return {};
   }
   if (replan_) {
@@ -688,6 +787,20 @@ void Mission::note_fire_out(int floor, Vec2 pos, double size) {
   }
 }
 
+// 불로 가는 길을 사람이 막고 서 있다. 문간에 마주 서 있으면 사람도 나오지 못하므로, 자리를 비켜 다른 곳부터 보고
+// 조금 뒤에 다시 온다. 몇 번을 다시 와도 막혀 있으면 포기한다.
+void Mission::defer(Object& fire) {
+  if (fire.stairs || ++fire.deferred > cfg_.person_retries) {
+    give_up(fire);
+    return;
+  }
+  fire.retry_at = now_ + cfg_.person_retry;
+  emit(EventType::FireDeferred, fire.floor, fire.id, fire.pos);
+  target_ = -1;
+  state_ = State::Search;
+  have_goal_ = false;
+}
+
 void Mission::give_up(Object& fire) {
   fire.status = Status::GaveUp;                          // 접근 금지 구역은 그대로 둔다
   emit(EventType::FireGiveUp, fire.floor, fire.id, fire.pos);
@@ -722,6 +835,8 @@ Command Mission::do_stairs() {
     if (follower_.done()) {
       if (retreat_) return {};           // 물러난 자리에서 기다린다
       begin_stair_look();
+    } else if (!retreat_ && stair_hold(+1)) {
+      return {};                         // 계단에 들어선 사람이 다 나올 때까지 계단 앞 어귀에서 머문다
     }
     return cmd;
   }
@@ -746,9 +861,15 @@ Command Mission::do_stairs() {
     cmd.wz = clamp(2.0 * err, -cfg_.turn_rate, cfg_.turn_rate);
     return cmd;
   }
+  if (person_on_stairs_ahead()) {        // 계단 위 바로 앞에 사람이 있다: 서서 기다린다
+    stairs_t0_ = stuck_t0_ = now_;
+    stuck_pos_ = pos_;
+    return {};
+  }
   const Command cmd = stairs_command();
   if (follower_.done()) {
     floor_ += 1;
+    mouth_t0_ = stairs_t0_;              // 이 계단을 타는 동안 사람은 위층의 계단에도 새로 들어서지 않았다
     if (claim_lo_ > 0) claim_lo_ = claim_hi_ = floor_;       // 지나온 계단과 아래층 계단 앞을 놓는다
     emit(EventType::StairsDone, floor_, 0, pos_);
     enter_floor();
@@ -779,6 +900,11 @@ Command Mission::do_return() {
     }
     const Command cmd = follower_.update(pos_, yaw_);
     if (follower_.done() && retreat_) return {};             // 물러난 자리에서 기다린다
+    if (!follower_.done() && !retreat_ && stair_hold(-1)) return {};      // 계단 앞 어귀에서 머문다
+    if (follower_.done() && !stairs_clear()) {               // 계단 안에 사람이 보인다: 다 지나갈 때까지 기다린다
+      wait_for_person(0);
+      return {};
+    }
     if (follower_.done()) {
       std::vector<Vec2> route;
       for (int f = floor_; f > 1; --f) {
@@ -798,6 +924,24 @@ Command Mission::do_return() {
     return cmd;
   }
   if (phase_ == kOnStairs) {
+    if (!follower_.done()) {
+      // 사람: 한 층을 내려와 다음 계단으로 돌아 들어가기 전에, 그 계단에 들어선 사람이 다 나올 시간이 지났는지 보고
+      // (내려온 자리에서 기다린다: 계단 입구는 올라온 사람이 나오는 길목이다), 입구에서는 계단 안에 사람이 보이는지 본다
+      const int from = stairs_from_ - follower_.index() / 4;
+      const bool turning = follower_.index() % 4 == 0 && from > 1 && from < stairs_from_;
+      const bool at_mouth = follower_.index() % 4 <= 1 && from > 1 && dist(pos_, b_foot_) < 0.6;
+      bool hold = turning && stair_hold(-1);
+      if (!hold && at_mouth && !stairs_clear()) {
+        wait_for_person(0);
+        hold = true;
+      }
+      if (!hold) hold = person_on_stairs_ahead();
+      if (hold) {
+        stairs_t0_ = stuck_t0_ = now_;
+        stuck_pos_ = pos_;
+        return {};
+      }
+    }
     if (!peers_.empty() && !follower_.done()) {
       // 한 층씩: 내려갈 계단과 아래층 계단 앞이 비어 있어야 계단에 들어선다. 아니면 계단 입구에서 기다린다
       const int from = stairs_from_ - follower_.index() / 4;
@@ -814,6 +958,7 @@ Command Mission::do_return() {
       floor_ -= 1;
       if (claim_lo_ > 0) claim_lo_ = claim_hi_ = floor_;     // 지나온 계단과 위층 계단 앞을 놓는다
       emit(EventType::StairsDone, floor_, 0, pos_);
+      mouth_t0_ = stairs_t0_;            // 이 계단을 타는 동안 사람은 아래층의 계단에도 새로 들어서지 않았다
       stairs_t0_ = now_;
     }
     if (follower_.done()) {
@@ -945,7 +1090,7 @@ Vec2 Mission::foot_goal(Vec2 foot, double& reach) const {
 // 층 안을 걸을 때 매 틱: 계단 앞 구역의 차지를 얻고 놓으며, 가는 길 바로 앞에 다른 로봇이 있으면 선다.
 // 다른 로봇이 없으면(peers 가 비면) 아무것도 바꾸지 않는다.
 Command Mission::traffic(Command cmd) {
-  if (peers_.empty()) return cmd;
+  if (peers_.empty()) return avoid_people(cmd);
   const double d = dist(pos_, front_center());
   // 계단을 타러 가는 길이면 구역에 들어설 때 방향까지 얻는다. 그래야 계단 앞에 선 채로 마주 오는 로봇을 막지 않는다
   const bool to_stairs = (state_ == State::Stairs || state_ == State::Return) && (phase_ == kNavFoot || phase_ == kStairLook);
@@ -1018,6 +1163,112 @@ Command Mission::traffic(Command cmd) {
     }
     return {};
   }
+  return avoid_people(cmd);
+}
+
+// --- 사람 피하기 ----------------------------------------------------------------
+//
+// 사람은 Input 의 movers 로 받는다: 지금 로봇에서 보이는, 서 있거나 걷는 사람들의 자리와 속도다. 사람은 언제든 걸어
+// 갈 수 있어서 지도에 박아 두지 않고 (쓰러진 사람과 서 있는 것만 본 사람은 예전처럼 금지 구역으로 둔다), 보일 때마다
+// 피한다: 길을 찾을 때는 원으로 돌아가고 (go_to), 가는 길 바로 앞에 있으면 선다 (avoid_people).
+// 계단은 폭이 1.3 m 라 비켜 갈 수 없다. 그래서 계단 구간에는 사람과 같이 들어가지 않는다 (stair_hold, stairs_clear).
+
+double Mission::mover_speed(int track) const {
+  for (const Mover& p : movers_) {
+    if (p.id == track) return std::hypot(p.vx, p.vy);
+  }
+  return -1.0;
+}
+
+// 매 틱: 계단 앞 구역에 머문 시간과 계단 안에 사람이 보인 때를 적고, 알던 사람이 걸어 다니는지 본다.
+void Mission::watch_people() {
+  if (!on_stairs()) {
+    if (dist(pos_, front_center()) < cfg_.front_radius) {
+      if (mouth_t0_ < 0.0) mouth_t0_ = now_;
+    } else {
+      mouth_t0_ = -1.0;
+    }
+  }
+  for (const Mover& p : movers_) {
+    const Vec2 q{p.x, p.y};
+    if (in_stair_zone(q)) stair_person_t_ = now_;
+    if (on_stairs() || !same_level(p)) continue;
+    for (Object& o : objects_) {
+      if (o.kind != Kind::Person || o.track != p.id) continue;
+      clear_keepout(o);                  // (금지 구역은 아직 o.floor 의 지도에 있다. floor 를 바꾸기 전에 지운다)
+      if (std::hypot(p.vx, p.vy) > kWalkingSpeed || o.floor != floor_ || dist(o.pos, q) > 1.0) o.moving = true;
+      o.upright = true;
+      o.pos = q;
+      o.z = p.z;
+      o.floor = floor_;
+      o.last_seen = now_;
+    }
+  }
+}
+
+// 이번 틱은 사람을 기다린다. 1초 넘게 이어지면 한 번 알린다 (track 은 그 사람의 번호, 계단 앞에서 머무는 것이면 0).
+void Mission::wait_for_person(int track) {
+  waiting_person_ = true;
+  person_last_ = now_;
+  if (person_t0_ < 0.0) {
+    person_t0_ = now_;
+    person_emitted_ = false;
+  }
+  if (!person_emitted_ && now_ - person_t0_ > 1.0) {
+    emit(EventType::PersonWait, floor_, track, pos_);
+    person_emitted_ = true;
+  }
+}
+
+// 층에서 계단을 타러 계단 앞 구역에 들어섰다. 사람은 로봇이 이 구역에 있으면 계단에 새로 들어서지 않으므로, 이미
+// 들어선 사람이 다 빠져나올 시간만큼 어귀에서 머문다. 계단 입구는 그 사람들이 나오는 길목이라 미리 가 있으면 안 된다.
+// 계단으로 올라오거나 내려온 층에서는 그 계단에 들어선 때부터 센다 (그동안 사람은 위아래 계단에도 들어서지 않았다).
+bool Mission::stair_hold(int dir) {
+  const double hold = dir > 0 ? cfg_.stair_hold_up : cfg_.stair_hold_down;
+  if (hold <= 0.0 || mouth_t0_ < 0.0 || now_ - mouth_t0_ >= hold) return false;
+  wait_for_person(0);
+  return true;
+}
+
+// 계단 입구에 섰다: 방금까지 계단 안에 사람이 보였으면 들어서지 않는다.
+bool Mission::stairs_clear() const { return now_ - stair_person_t_ > cfg_.stair_clear; }
+
+// 계단 위에서 가는 쪽 바로 앞에 사람이 보이는가. 규칙대로면 생기지 않는 일이다 (사람도 로봇이 있는 계단에는 들어서지
+// 않는다). 그래도 보이면 서서 기다린다: 사람이 들어온 쪽으로 물러난다.
+bool Mission::person_on_stairs_ahead() const {
+  for (const Mover& p : movers_) {
+    if (std::fabs(p.z - (z_ - 0.3)) > 1.8) continue;
+    if (follower_.clearance_ahead(pos_, {p.x, p.y}, cfg_.stair_gap) < 0.8) return true;
+  }
+  return false;
+}
+
+// 층 안을 걸을 때 매 틱: 가는 길 바로 앞에 사람이 있으면 (걷는 사람은 조금 뒤에 있을 자리에 있어도) 선다.
+// 서서 1초가 지나면 돌아갈 길을 찾고, 그 뒤로는 2초마다 다시 찾는다. 사람도 로봇을 보고 비킨다.
+Command Mission::avoid_people(Command cmd) {
+  if (movers_.empty()) return cmd;
+  if (std::fabs(cmd.vx) < 0.05 && std::fabs(cmd.vy) < 0.05) return cmd;      // 제자리에서 도는 것은 막지 않는다
+  for (const Mover& p : movers_) {
+    if (!same_level(p)) continue;
+    const Vec2 q{p.x, p.y};
+    const Vec2 lead = q + Vec2{p.vx, p.vy} * cfg_.person_lead;
+    const bool walking = std::hypot(p.vx, p.vy) > kWalkingSpeed;
+    double gap = follower_.clearance_ahead(pos_, q, cfg_.person_ahead);
+    if (walking) gap = std::min(gap, follower_.clearance_ahead(pos_, lead, cfg_.person_ahead));
+    if (gap > (walking ? cfg_.person_block : cfg_.person_still_block)) continue;
+    wait_for_person(p.id);
+    // 서 있는 사람은 바로 돌아갈 길을 찾고, 걷는 사람은 지나가기를 1초 기다려 본 뒤에 찾는다. 그 뒤로는 2초마다
+    if ((!walking || now_ - person_t0_ > 1.0) && now_ - person_replan_t_ > 2.0) {
+      replan_ = true;
+      person_replan_t_ = now_;
+    }
+    // 살필 곳으로 가는 길을 너무 오래 막고 있으면 그 자리는 가까이에서 둘러보거나 건너뛴다 (do_search).
+    // 불로 가는 길이면 그 불을 미뤄 두고 다른 곳부터 본다 (do_approach)
+    if ((state_ == State::Search || state_ == State::Approach) && now_ - person_t0_ > cfg_.person_timeout) {
+      person_skip_ = true;
+    }
+    return {};
+  }
   return cmd;
 }
 
@@ -1087,6 +1338,12 @@ Command Mission::do_recover() {
     stuck_t0_ = now_;
     return {};
   }
+  // 뒷걸음으로 빠져나온다. 바로 뒤에 사람이 있으면 서 있는다
+  const Vec2 back{-std::cos(yaw_), -std::sin(yaw_)};
+  for (const Mover& p : movers_) {
+    const Vec2 d = Vec2{p.x, p.y} - pos_;
+    if (same_level(p) && norm(d) < 1.0 && d.x * back.x + d.y * back.y > 0.0) return {};
+  }
   Command cmd;
   cmd.vx = -0.25;
   return cmd;
@@ -1100,7 +1357,10 @@ Output Mission::step(const Input& in) {
   yaw_ = in.yaw;
   z_ = in.z;
   peers_.assign(in.peers, in.peers + (in.peers != nullptr ? std::max(in.n_peers, 0) : 0));
+  movers_.assign(in.movers, in.movers + (in.movers != nullptr ? std::max(in.n_movers, 0) : 0));
+  tracking_ = tracking_ || in.tracking || !movers_.empty();
   waiting_ = false;
+  waiting_person_ = false;
   Output out;
   const bool active = state_ != State::Idle && state_ != State::Done && state_ != State::Failed;
   if (active && in.up_z < cfg_.fall_up_z) {
@@ -1108,6 +1368,7 @@ Output Mission::step(const Input& in) {
     fail();
   }
   if (active && state_ != State::Failed && !paused_) {
+    watch_people();
     if (in.det_fresh && !on_stairs()) {
       absorb(in);
       if (state_ == State::Stairs && phase_ == kStairLook) {
@@ -1137,12 +1398,14 @@ Output Mission::step(const Input& in) {
     if (state_ == State::Recover && before != State::Recover) cmd = {};
     out.cmd = cmd;
     if (!waiting_) wait_t0_ = -1.0;
+    if (!waiting_person_ && now_ - person_last_ > 1.5) person_t0_ = -1.0;
   }
   out.claim_lo = claim_lo_;
   out.claim_hi = claim_hi_;
   out.claim_dir = claim_dir_;
   out.claim_stop = claim_stop_;
   out.waiting = waiting_;
+  out.waiting_person = waiting_person_;
   out.state = state_;
   out.floor = floor_;
   out.target = target_;

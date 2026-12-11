@@ -67,6 +67,15 @@ class Person:
     yaw: float = 0.0
     lying: bool = False
     shirt: str = "0.15 0.35 0.75 1"
+    # 움직이는 사람 (hotdog/world/crowd.py 가 움직인다). floor, x, y 는 처음 서 있는 자리다
+    role: str = "still"        # still 제자리 | wander 층 안을 돌아다님 | evacuate 계단으로 대피 | roof 옥상에 대피해 있음
+    start: float = 0.0         # evacuate: 대피를 시작하는 때 (s)
+    speed: float = 1.0         # 걷는 속도 (m/s)
+    stops: list = field(default_factory=list)      # wander: 오가는 곳들 [(x, y), ...]
+
+    @property
+    def moving(self) -> bool:
+        return self.role != "still"
 
 
 @dataclass
@@ -95,13 +104,17 @@ def stair_fire_spot(cfg: BuildingConfig) -> tuple[float, float, float]:
 
 
 def random_scenario(cfg: BuildingConfig | None = None, seed: int | None = None,
-                    fire_floors: list[int] | None = None) -> Scenario:
+                    fire_floors: list[int] | None = None, movers: bool = True) -> Scenario:
     """2~3개 층(1층 제외)을 골라 그 층 전체에 불을 낸다.
 
     불이 난 층은 방 대부분과 복도 · 로비에 불이 있고 그 가운데 한두 곳은 큰불이다. 그 층으로 올라가는 비상계단의
     계단참에도 불이나 연기 나는 불씨가 있어서, 물로 끄고 지나가야 한다. 남쪽 유리벽 쪽 방에는 꼭 불을 두고 창밖으로
     연기가 새어 나오게 해서 건물 밖(드론)에서도 화재 층이 보인다. 사람은 모든 층에 있다.
     seed 가 같으면 같은 시나리오가 나온다. fire_floors 를 주면 층은 고르지 않고 그 층들에 불을 낸다.
+
+    movers: 움직이는 사람도 둔다. 층마다 돌아다니는 사람 한 명과 대피하는 사람 한두 명, 옥상에 먼저 올라와 있는
+            사람 두 명이다 (움직임은 hotdog/world/crowd.py). 끄면 제자리에 있는 사람만 남고, 그 사람들과 불의
+            자리는 켰을 때와 같다.
     """
     from .layout import default_props, room_frame
     from .props import prop_footprints, segment_blocked
@@ -243,6 +256,45 @@ def random_scenario(cfg: BuildingConfig | None = None, seed: int | None = None,
                                     round(float(rng.uniform(-math.pi, math.pi)), 2), lying, SHIRTS[k % len(SHIRTS)]))
             taken.setdefault(floor, []).append((x, y, 1.0 if lying else 0.45))
             k += 1
+
+    if movers:
+        # 움직이는 사람은 난수를 따로 쓴다: 위에서 놓은 불과 제자리 사람은 movers 를 켜든 끄든 같다
+        rng = np.random.default_rng([seed, 1010])
+        places = [n for n in rooms if n[0] in "SN" and n[1:].isdigit()]
+
+        def spot(floor, where, need=0.7):
+            if where == "lobby":
+                box = (lobby[0] + 1.2, lobby[1] - 1.2, lobby[2] + 1.5, lobby[3] - 1.5)
+            elif where == "corridor":
+                box = (corridor[0] + 1.0, corridor[1] - 0.6, corridor[2] + 0.7, corridor[3] - 0.7)
+            else:
+                box = room_box(where, margin=1.0, door=1.2)
+            x, y = pick(floor, *box, need=need, tries=60)
+            return round(x, 2), round(y, 2)
+
+        def add(name, floor, x, y, role, **kw):
+            sc.people.append(Person(name, floor, x, y, round(float(rng.uniform(-math.pi, math.pi)), 2), False,
+                                    SHIRTS[len(sc.people) % len(SHIRTS)], role=role, **kw))
+            taken.setdefault(floor, []).append((x, y, 0.45))
+
+        for floor in range(1, cfg.floors + 1):
+            # 돌아다니는 사람: 방 두세 곳과 복도 · 로비를 오간다 (1층은 로비와 복도만)
+            where = ["lobby", "corridor"] + ([] if floor == 1 else [str(n) for n in rng.choice(places, size=3, replace=False)])
+            stops = [spot(floor, w, need=0.9) for w in where]
+            order = [int(i) for i in rng.permutation(len(stops))]
+            stops = [stops[i] for i in order]
+            add(f"person_{floor}f_walk", floor, *stops[0], "wander", stops=stops, speed=round(float(rng.uniform(0.8, 1.05)), 2))
+            taken[floor] += [(x, y, 0.6) for x, y in stops[1:]]        # 서 있다 가는 곳에는 다른 사람을 두지 않는다
+            # 대피하는 사람: 저마다 다른 때에 출발한다. 1층 사람은 곧장 출입구로 나간다
+            count = 1 if floor == 1 else int(rng.integers(1, 3))
+            for j, w in enumerate(rng.choice(places + ["lobby", "corridor"], size=count, replace=False)):
+                x, y = spot(floor, str(w))
+                add(f"person_{floor}f_evac{j + 1}", floor, x, y, "evacuate", start=round(float(rng.uniform(5.0, 330.0)), 1),
+                    speed=round(float(rng.uniform(1.0, 1.3)), 2))
+        # 옥상: 먼저 올라와 대피 장소에서 손을 흔드는 사람들
+        from .interior import ROOF_ASSEMBLY
+        for j, (dx, dy) in enumerate(((-0.9, 0.5), (0.8, -0.4))):
+            add(f"person_roof_{j + 1}", cfg.roof_level, ROOF_ASSEMBLY[0] + dx, ROOF_ASSEMBLY[1] + dy, "roof")
     return sc
 
 
@@ -591,12 +643,78 @@ def _person(cfg: BuildingConfig, p: Person) -> str:
     </body>"""
 
 
+# 걷는 사람의 관절 자리 (몸 기준, 발바닥 높이가 0). crowd.py 가 팔다리를 이 점을 축으로 흔든다
+HIP = {"leg_l": (0.0, 0.09, 0.88), "leg_r": (0.0, -0.09, 0.88)}
+SHOULDER = {"arm_l": (0.0, 0.23, 1.4), "arm_r": (0.0, -0.23, 1.4)}
+LIMBS = {**HIP, **SHOULDER}
+
+
+def limb_body(person: str, limb: str) -> str:
+    return f"{person}:{limb}"
+
+
+def person_bodies(model, name: str) -> list[int]:
+    """그 사람을 이루는 body 번호들 (걷는 사람은 몸통과 팔다리가 따로다)."""
+    ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, n) for n in [name] + [limb_body(name, k) for k in LIMBS]]
+    return [i for i in ids if i >= 0]
+
+
+def _walker(cfg: BuildingConfig, p: Person) -> str:
+    """걷는 사람: 서 있는 사람(_person)과 같은 모양이지만 몸통과 팔다리가 따로 움직이는 mocap body 다.
+
+    mocap body 는 물리가 움직이지 않고 crowd.py 가 자세를 직접 정한다. 로봇과는 벽처럼 부딪친다.
+    """
+    z = cfg.floor_z(p.floor)
+    qw, qz = math.cos(p.yaw / 2), math.sin(p.yaw / 2)
+    c, s_ = math.cos(p.yaw), math.sin(p.yaw)
+    n = p.name
+
+    def cap(part, a, b, r, look, cls=""):
+        k = f'class="{cls}" ' if cls else ""
+        return (f'<geom name="{n}_{part}" {k}type="capsule" {look} '
+                f'fromto="{a[0]} {a[1]} {a[2]} {b[0]} {b[1]} {b[2]}" size="{r}"/>')
+
+    shirt = f'material="fabric" rgba="{p.shirt}"'
+    pants = f'material="fabric" rgba="{PANTS}"'
+    skin = f'material="skin" rgba="{SKIN}"'
+    hair = f'material="matte" rgba="{HAIR}"'
+    shoe = f'material="rubber" rgba="{SHOE}"'
+    torso = [
+        cap("torso", (0, 0, 0.95), (0, 0, 1.38), 0.15, shirt),
+        cap("shoulders", (0, -0.16, 1.42), (0, 0.16, 1.42), 0.085, shirt, "visual"),
+        cap("neck", (0, 0, 1.48), (0, 0, 1.58), 0.05, skin, "visual"),
+        f'<geom name="{n}_head" type="ellipsoid" {skin} pos="0 0 1.67" size="0.110 0.105 0.121"/>',
+        f'<geom name="{n}_hair" class="visual" type="ellipsoid" {hair} pos="-0.015 0 1.695" size="0.112 0.112 0.106"/>',
+    ]
+    limbs = {
+        "leg_l": [cap("leg_l", (0, 0, -0.8), (0, 0, -0.03), 0.075, pants),
+                  cap("shoe_l", (0, 0, -0.83), (0.13, 0, -0.83), 0.05, shoe, "visual")],
+        "leg_r": [cap("leg_r", (0, 0, -0.8), (0, 0, -0.03), 0.075, pants),
+                  cap("shoe_r", (0, 0, -0.83), (0.13, 0, -0.83), 0.05, shoe, "visual")],
+        "arm_l": [cap("arm_l", (0, 0, 0), (0, 0.03, -0.3), 0.05, shirt),
+                  cap("hand_l", (0, 0.03, -0.3), (0.02, 0.04, -0.56), 0.04, skin, "visual")],
+        "arm_r": [cap("arm_r", (0, 0, 0), (0, -0.03, -0.3), 0.05, shirt),
+                  cap("hand_r", (0, -0.03, -0.3), (0.02, -0.04, -0.56), 0.04, skin, "visual")],
+    }
+    quat = f'quat="{qw:.5f} 0 0 {qz:.5f}"'
+    out = [f"""<body name="{n}" mocap="true" pos="{p.x} {p.y} {z}" {quat}>
+      <site name="{n}" pos="0 0 0.3" size="0.05" rgba="0 1 0 0"/>
+      {chr(10).join("      " + g for g in torso).strip()}
+    </body>"""]
+    for limb, geoms in limbs.items():
+        ox, oy, oz = LIMBS[limb]
+        out.append(f"""<body name="{limb_body(n, limb)}" mocap="true" pos="{p.x + c * ox - s_ * oy:.4f} {p.y + s_ * ox + c * oy:.4f} {z + oz:.4f}" {quat}>
+      {chr(10).join("      " + g for g in geoms).strip()}
+    </body>""")
+    return "\n    ".join(out)
+
+
 def hazards_xml(cfg: BuildingConfig, sc: Scenario) -> str:
     stairs = {f.name for f in sc.fires if f.stairs}
     chunks = [_fire(cfg, f) for f in sc.fires]
     chunks += [_stair_smoke(cfg, s) if s.fire in stairs else _smoke(cfg, s) for s in sc.smokes]
     chunks += [_plume(cfg, p) for p in sc.plumes]
-    chunks += [_person(cfg, p) for p in sc.people]
+    chunks += [_walker(cfg, p) if p.moving else _person(cfg, p) for p in sc.people]
     return "\n    ".join(chunks)
 
 

@@ -63,7 +63,8 @@ class AerialDetector(CameraDetector):
                     floor = 0 if cut else int(np.clip(z // H + 1, 1, cfg.floors))
                 else:
                     floor = int(np.clip((z + 0.05) // H + 1, 1, cfg.roof_level))
-                out.append(Seen(kind, name, x, y, z, size, box, count, dist, floor, cam_name, outside))
+                out.append(Seen(kind, name, x, y, z, size, box, count, dist, floor, cam_name, outside,
+                                self.tracks[k]))
                 self.seen.add(name)
         self.last = out
         return out

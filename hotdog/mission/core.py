@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CPP_DIR = ROOT / "cpp"
 BUILD_DIR = ROOT / "build" / "cpp"
 LIB_PATH = BUILD_DIR / "libhotdog_core.so"
-ABI_VERSION = 5
+ABI_VERSION = 6
 
 STATES = ["대기", "수색", "둘러보기", "접근", "소화", "계단", "복귀", "완료", "실패", "빠져나오기"]
 IDLE, SEARCH, SCAN, APPROACH, EXTINGUISH, STAIRS, RETURN, DONE, FAILED, RECOVER = range(10)
@@ -27,10 +27,11 @@ ACTIVE, EXTINGUISHED, GAVE_UP = 0, 1, 2
 EVENTS = ["임무 시작", "층 수색 시작", "불 발견", "연기 발견", "사람 발견", "소화 시작", "불 꺼짐", "소화 포기",
           "불이 다시 보임", "살필 곳 건너뜀", "층 수색 끝", "계단 진입", "층 도착", "복귀 시작", "임무 완료",
           "넘어짐", "묶여서 물러남", "임무 실패", "계단에서 굳어 잠깐 섬", "같은 불로 합침", "다른 로봇을 기다림",
-          "다른 로봇이 끔"]
+          "다른 로봇이 끔", "사람을 기다림", "소화를 미룸"]
 (EV_START, EV_FLOOR_START, EV_FIRE, EV_SMOKE, EV_PERSON, EV_EXT_START, EV_FIRE_OUT, EV_GIVE_UP, EV_REIGNITE,
  EV_SKIP, EV_FLOOR_DONE, EV_STAIRS_START, EV_STAIRS_DONE, EV_RETURN, EV_DONE, EV_FELL, EV_STUCK, EV_FAILED,
- EV_STAIRS_STALL, EV_MERGED, EV_YIELD, EV_OUT_BY_PEER) = range(22)
+ EV_STAIRS_STALL, EV_MERGED, EV_YIELD, EV_OUT_BY_PEER, EV_PERSON_WAIT,
+ EV_FIRE_DEFERRED) = range(24)
 
 
 class Config(C.Structure):
@@ -42,12 +43,15 @@ class Config(C.Structure):
                 ("stuck_time", C.c_double), ("nozzle_height", C.c_double), ("cannon_forward", C.c_double),
                 ("barrel_length", C.c_double), ("water_speed", C.c_double), ("fall_up_z", C.c_double),
                 ("front_radius", C.c_double), ("peer_ahead", C.c_double), ("peer_block", C.c_double),
-                ("peer_radius", C.c_double), ("peer_patience", C.c_double), ("peer_timeout", C.c_double)]
+                ("peer_radius", C.c_double), ("peer_patience", C.c_double), ("peer_timeout", C.c_double),
+                ("person_radius", C.c_double), ("person_still_radius", C.c_double), ("person_ahead", C.c_double),
+                ("person_block", C.c_double), ("person_still_block", C.c_double), ("person_lead", C.c_double), ("person_timeout", C.c_double), ("stair_hold_up", C.c_double),
+                ("stair_hold_down", C.c_double), ("stair_clear", C.c_double), ("stair_gap", C.c_double)]
 
 
 class CDetection(C.Structure):
-    _fields_ = [("kind", C.c_int32), ("reserved", C.c_int32), ("x", C.c_double), ("y", C.c_double),
-                ("z", C.c_double), ("size", C.c_double)]
+    _fields_ = [("kind", C.c_int32), ("track", C.c_int32), ("x", C.c_double), ("y", C.c_double),
+                ("z", C.c_double), ("size", C.c_double), ("upright", C.c_int32), ("reserved", C.c_int32)]
 
 
 class CInput(C.Structure):
@@ -60,7 +64,8 @@ class Output(C.Structure):
                 ("goal_x", C.c_double), ("goal_y", C.c_double), ("spray", C.c_int32), ("state", C.c_int32),
                 ("floor", C.c_int32), ("target", C.c_int32), ("viewpoints_done", C.c_int32),
                 ("viewpoints_total", C.c_int32), ("claim_lo", C.c_int32), ("claim_hi", C.c_int32),
-                ("claim_dir", C.c_int32), ("claim_stop", C.c_int32), ("waiting", C.c_int32), ("reserved", C.c_int32)]
+                ("claim_dir", C.c_int32), ("claim_stop", C.c_int32), ("waiting", C.c_int32),
+                ("waiting_person", C.c_int32)]
 
 
 class CPeer(C.Structure):
@@ -70,10 +75,16 @@ class CPeer(C.Structure):
                 ("z", C.c_double)]
 
 
+class CMover(C.Structure):
+    """지금 보이는 사람 (서 있거나 걷는 사람): 추적 번호, 발 자리, 속도."""
+    _fields_ = [("id", C.c_int32), ("reserved", C.c_int32), ("x", C.c_double), ("y", C.c_double), ("z", C.c_double),
+                ("vx", C.c_double), ("vy", C.c_double)]
+
+
 class CObject(C.Structure):
     _fields_ = [("id", C.c_int32), ("kind", C.c_int32), ("floor", C.c_int32), ("status", C.c_int32),
                 ("x", C.c_double), ("y", C.c_double), ("z", C.c_double), ("size", C.c_double),
-                ("first_seen", C.c_double), ("last_seen", C.c_double)]
+                ("first_seen", C.c_double), ("last_seen", C.c_double), ("track", C.c_int32), ("moving", C.c_int32)]
 
 
 class CEvent(C.Structure):
@@ -101,7 +112,7 @@ class ScoutConfig(C.Structure):
 
 
 class CScoutDetection(C.Structure):
-    _fields_ = [("kind", C.c_int32), ("floor", C.c_int32), ("outside", C.c_int32), ("reserved", C.c_int32),
+    _fields_ = [("kind", C.c_int32), ("floor", C.c_int32), ("outside", C.c_int32), ("track", C.c_int32),
                 ("x", C.c_double), ("y", C.c_double), ("z", C.c_double), ("size", C.c_double)]
 
 
@@ -118,7 +129,8 @@ class ScoutOutput(C.Structure):
 class CSighting(C.Structure):
     _fields_ = [("id", C.c_int32), ("kind", C.c_int32), ("floor", C.c_int32), ("outside", C.c_int32),
                 ("frames", C.c_int32), ("confirmed", C.c_int32), ("x", C.c_double), ("y", C.c_double),
-                ("z", C.c_double), ("size", C.c_double), ("first_seen", C.c_double), ("last_seen", C.c_double)]
+                ("z", C.c_double), ("size", C.c_double), ("first_seen", C.c_double), ("last_seen", C.c_double),
+                ("track", C.c_int32), ("reserved", C.c_int32)]
 
 
 class CFloorSummary(C.Structure):
@@ -145,6 +157,8 @@ class Detection:
     y: float
     z: float
     size: float          # 바닥에서 차지하는 반지름 (m)
+    track: int = 0       # 사람: 같은 사람이면 같은 번호 (모르면 0)
+    upright: bool = False  # 사람: 서 있거나 걷는 사람 (쓰러진 사람이 아니다)
 
 
 @dataclass
@@ -192,7 +206,7 @@ def lib() -> C.CDLL:
     L.hd_sizeof.restype = C.c_int
     for which, struct in enumerate((Config, CDetection, CInput, Output, CObject, CEvent, CViewpoint, WaterConfig,
                                     WaterStats, ScoutConfig, CScoutDetection, CScoutInput, ScoutOutput, CSighting,
-                                    CFloorSummary, CPeer)):
+                                    CFloorSummary, CPeer, CMover)):
         if L.hd_sizeof(which) != C.sizeof(struct):
             raise RuntimeError(f"{struct.__name__} 구조체 크기가 C++ 쪽과 다릅니다.")
     u8 = C.POINTER(C.c_uint8)
@@ -211,6 +225,7 @@ def lib() -> C.CDLL:
     L.hd_mission_start.argtypes = [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_double]
     L.hd_mission_set_paused.argtypes = [C.c_void_p, C.c_int]
     L.hd_mission_set_peers.argtypes = [C.c_void_p, C.POINTER(CPeer), C.c_int]
+    L.hd_mission_set_people.argtypes = [C.c_void_p, C.POINTER(CMover), C.c_int]
     L.hd_mission_set_peer_floors.argtypes = [C.c_void_p, C.POINTER(C.c_int32), C.c_int]
     L.hd_mission_note_fire_out.argtypes = [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_double]
     L.hd_assign_floors.argtypes = [C.POINTER(C.c_int32), C.c_int, C.c_int, C.c_double, C.c_double,
@@ -356,6 +371,11 @@ class MissionCore:
         peers = list(peers)
         self.L.hd_mission_set_peers(self.h, (CPeer * max(len(peers), 1))(*peers), len(peers))
 
+    def set_people(self, people):
+        """지금 보이는 사람들 (CMover 들). 다시 부를 때까지 step 마다 이 목록을 쓴다. 비우면 사람을 피하는 일은 하지 않는다."""
+        people = list(people)
+        self.L.hd_mission_set_people(self.h, (CMover * max(len(people), 1))(*people), len(people))
+
     def set_peer_floors(self, floors):
         """다른 로봇이 맡은 층들: 그 층을 지나가다 본 불은 계단 앞을 막는 것만 끈다."""
         floors = [int(f) for f in floors]
@@ -369,7 +389,7 @@ class MissionCore:
              detections: list[Detection] | None = None) -> Output:
         """detections 가 None 이면 이번 틱에는 새 인식 결과가 없다는 뜻이다 (빈 목록과 다르다)."""
         dets = detections or []
-        arr = (CDetection * max(len(dets), 1))(*[CDetection(d.kind, 0, d.x, d.y, d.z, d.size) for d in dets])
+        arr = (CDetection * max(len(dets), 1))(*[CDetection(d.kind, d.track, d.x, d.y, d.z, d.size, int(d.upright), 0) for d in dets])
         inp = CInput(time, x, y, z, yaw, up_z, arr, len(dets), int(detections is not None))
         out = Output()
         self.L.hd_mission_step(self.h, C.byref(inp), C.byref(out))
@@ -435,11 +455,11 @@ class ScoutCore:
         self.L.hd_scout_start(self.h, pad_x, pad_y, time)
 
     def step(self, time: float, x: float, y: float, z: float, detections=None) -> ScoutOutput:
-        """detections: (kind, x, y, z, size, floor, outside) 들. None 이면 이번 틱에는 새 인식 결과가 없다는 뜻이다."""
+        """detections: (kind, x, y, z, size, floor, outside, track) 들. None 이면 이번 틱에는 새 인식 결과가 없다는 뜻이다."""
         dets = detections or []
         arr = (CScoutDetection * max(len(dets), 1))(
-            *[CScoutDetection(int(k), int(floor), int(bool(outside)), 0, x_, y_, z_, size)
-              for k, x_, y_, z_, size, floor, outside in dets])
+            *[CScoutDetection(int(k), int(floor), int(bool(outside)), int(track), x_, y_, z_, size)
+              for k, x_, y_, z_, size, floor, outside, track in dets])
         inp = CScoutInput(time, x, y, z, arr, len(dets), int(detections is not None))
         out = ScoutOutput()
         self.L.hd_scout_step(self.h, C.byref(inp), C.byref(out))

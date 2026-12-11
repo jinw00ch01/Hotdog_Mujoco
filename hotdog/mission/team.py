@@ -23,7 +23,7 @@ from ..scene import ROBOT_NAMES, Scene
 from ..world.firefield import FireField
 from ..world.hazards import HazardAnimator
 from . import core
-from .runner import MissionRunner, douse_stats, evaluate
+from .runner import MissionRunner, crowd_stats, douse_stats, evaluate
 from .water import WATER_SPEED, WaterJet
 
 START_GAP = 3.0          # 뒤따르는 로봇은 앞 로봇보다 이만큼 늦게 출발한다 (s)
@@ -41,6 +41,7 @@ class Seen:
     def __init__(self, o, robot: int):
         self.kind, self.floor, self.status = int(o.kind), int(o.floor), int(o.status)
         self.x, self.y, self.z, self.size = float(o.x), float(o.y), float(o.z), float(o.size)
+        self.track, self.moving, self.last_seen = int(o.track), int(o.moving), float(o.last_seen)
         self.robots = [robot]
 
 
@@ -58,6 +59,8 @@ class Team:
         m = scene.model
         self.animator = animator or HazardAnimator(m, scene.scenario)
         self.fires = fires or FireField(scene.scenario, self.animator)
+        if scene.crowd is not None:          # 대피하는 사람은 계단참의 불이 꺼졌는지 보고 길을 정한다
+            scene.crowd.burning = self.fires.burning
         n = len(scene.robots)
         if not controllers:
             policy = policy or WalkPolicy()
@@ -151,7 +154,7 @@ class Team:
 
     def step(self):
         self.control()
-        mujoco.mj_step(self.scene.model, self.scene.data)
+        self.scene.step()
 
     def set_paused(self, paused: bool):
         for r in self.runners:
@@ -176,6 +179,17 @@ class Team:
         for i, r in enumerate(self.runners):
             mine: list[Seen] = []
             for o in r.core.objects():
+                if o.kind == core.PERSON and o.track > 0:        # 추적 번호가 붙은 사람은 번호로 합친다
+                    same = next((s for s in merged + mine if s.kind == core.PERSON and s.track == o.track), None)
+                    if same is None:
+                        mine.append(Seen(o, i))
+                        continue
+                    same.robots.append(i)
+                    same.moving |= int(o.moving)
+                    if o.last_seen > same.last_seen:             # 더 늦게 본 쪽의 자리
+                        same.floor, same.last_seen = int(o.floor), float(o.last_seen)
+                        same.x, same.y, same.z = float(o.x), float(o.y), float(o.z)
+                    continue
                 if owner.get(int(o.floor), i) != i and not in_stairs(o) and int(o.status) != core.EXTINGUISHED:
                     continue
                 near = [s for s in merged if s.kind == o.kind and s.floor == o.floor and i not in s.robots
@@ -211,9 +225,11 @@ class Team:
         out["floor"] = max((s["floor"] for s in done), default=1)
         out["targets"] = list(self.targets)
         for key in ("yields", "detector_frames", "viewpoints_skipped", "stuck", "stairs_stalls", "floors_done", "distance",
-                    "spray_time", "spray_on_target", "drops_fired", "drops_on_fire", "drops_on_world", "waited"):
+                    "spray_time", "spray_on_target", "drops_fired", "drops_on_fire", "drops_on_world", "waited",
+                    "waited_people", "person_waits", "fires_deferred"):
             out[key] = sum(s[key] for s in stats)
         out["detector"] = stats[0]["detector"]
         out.update(douse_stats([entry for r in self.runners for entry in r.douse_log]))
+        out["crowd"] = crowd_stats(self.scene)
         out["robots"] = stats
         return out
