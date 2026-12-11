@@ -39,7 +39,7 @@ def main():
     ap.add_argument("--floors", type=int, default=1, help="오르거나 내려갈 층 수")
     ap.add_argument("--down", action="store_true")
     ap.add_argument("--lobby", action="store_true", help="계단 대신 로비 평지에서 명령 따라가기")
-    ap.add_argument("--speed", type=float, default=0.6)
+    ap.add_argument("--speed", type=float, default=0.7)
     ap.add_argument("--timeout", type=float, default=40.0, help="한 층에 주는 시간 (초)")
     ap.add_argument("--no-hazards", action="store_true")
     ap.add_argument("--video", type=Path)

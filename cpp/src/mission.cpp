@@ -9,6 +9,7 @@ namespace {
 
 constexpr double kViewpointReach = 0.30;
 constexpr double kStairFootReach = 0.15;
+constexpr double kStairReach = 0.25;       // 계단 경로의 점에 닿았다고 보는 거리 (m)
 constexpr double kStandReach = 0.25;
 
 double association_radius(Kind kind) {
@@ -535,7 +536,7 @@ Command Mission::do_stairs() {
       FollowParams fp;
       fp.waypoints = true;
       fp.speed = cfg_.stair_speed;
-      fp.reach = 0.35;
+      fp.reach = kStairReach;
       follower_.set_path({a_foot_, a_top_, b_top_, b_foot_}, fp);
       phase_ = kOnStairs;
       have_goal_ = false;
@@ -581,7 +582,7 @@ Command Mission::do_return() {
       FollowParams fp;
       fp.waypoints = true;
       fp.speed = cfg_.stair_speed;
-      fp.reach = 0.35;
+      fp.reach = kStairReach;
       follower_.set_path(std::move(route), fp);
       phase_ = kOnStairs;
       have_goal_ = false;

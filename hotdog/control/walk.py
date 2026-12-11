@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import mujoco
@@ -21,6 +22,8 @@ KP, KD = 50.0, 0.5               # 학습 때와 같은 PD 이득
 CONTROL_DT = 0.02
 CMD_SCALE = np.array([2.0, 2.0, 0.25])
 SCAN_FROM = 0.6                  # 광선을 몸통보다 이만큼 위에서 쏜다
+WALL_HEIGHT = 0.4                # 그 자리 지형보다 이만큼 넘게 높은 것은 지형이 아니라 벽으로 본다 (계단 두 단은 0.3 m)
+WALL_MARGIN = 0.03               # 벽면에 바로 붙은 점도 벽으로 친다
 
 
 class WalkPolicy:
@@ -68,6 +71,8 @@ class WalkController:
         self.scan_pts = np.stack([gx.ravel(), gy.ravel()], -1)
         self._geomgroup = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)    # 건물 도형(그룹 0)만
         self._geomid = np.zeros(1, dtype=np.int32)
+        self._row_open = np.ones(len(self.policy.scan_x), dtype=bool)
+        self.wall_filter = True                     # 벽에 가린 스캔 점을 채운다 (height_scan). 끄면 예전처럼 읽는다
         self.reset()
 
     def reset(self):
@@ -76,7 +81,20 @@ class WalkController:
         self.next_control = -1.0
         self.scan = np.zeros(len(self.scan_pts))
 
+    def _blocked(self, data, x, y, z, dx, dy, length) -> float:
+        """(x, y, z) 에서 수평으로 (dx, dy) 방향 length 안에 벽이 있으면 거기까지의 거리, 없으면 inf."""
+        dist = mujoco.mj_ray(self.model, data, np.array([x, y, z]), np.array([dx, dy, 0.0]), self._geomgroup, 1, -1,
+                             self._geomid)
+        return dist if 0.0 <= dist < length else math.inf
+
     def height_scan(self, data: mujoco.MjData) -> np.ndarray:
+        """몸통 둘레 격자의 지형 높이 (학습 때와 같은 값: 몸통 높이 - 기준 높이 - 지형 높이).
+
+        학습한 지형에는 벽이 없다. 건물에서는 격자가 벽 속이나 벽 너머에 걸리면 정책이 본 적 없는 값이 들어간다
+        (바닥부터 꼭대기까지 한 덩어리인 계단 가운데 벽 속으로 쏜 광선은 1 m 깊이의 도랑으로, 그 너머는 반대 방향
+        계단으로 읽힌다. 이것이 계단 첫 단에서 굳던 원인이었다). 그래서 몸통에서 바깥쪽으로 가며 벽(그 자리 지형보다
+        WALL_HEIGHT 넘게 높은 것)에 막힌 점은 막히기 직전 점의 높이로 채운다. 벽 너머는 어차피 보이지 않는 곳이다.
+        """
         r = self.robot
         pos = data.qpos[r.base_qadr:r.base_qadr + 3]
         w, x, y, z = data.qpos[r.base_qadr + 3:r.base_qadr + 7]
@@ -84,11 +102,44 @@ class WalkController:
         c, s = np.cos(yaw), np.sin(yaw)
         down = np.array([0.0, 0.0, -1.0])
         top = pos[2] + SCAN_FROM
-        heights = np.empty(len(self.scan_pts))
-        for i, (px, py) in enumerate(self.scan_pts):
-            p = np.array([pos[0] + c * px - s * py, pos[1] + s * px + c * py, top])
-            dist = mujoco.mj_ray(self.model, data, p, down, self._geomgroup, 1, -1, self._geomid)
+        sx, sy = self.policy.scan_x, self.policy.scan_y
+        nx, ny = len(sx), len(sy)
+        wx = pos[0] + c * self.scan_pts[:, 0] - s * self.scan_pts[:, 1]
+        wy = pos[1] + s * self.scan_pts[:, 0] + c * self.scan_pts[:, 1]
+        heights = np.empty(nx * ny)
+        for i in range(nx * ny):
+            dist = mujoco.mj_ray(self.model, data, np.array([wx[i], wy[i], top]), down, self._geomgroup, 1, -1,
+                                 self._geomid)
             heights[i] = top - dist if dist >= 0 else pos[2] - 2.0
+        if self.wall_filter:
+            h, wx, wy = heights.reshape(nx, ny), wx.reshape(nx, ny), wy.reshape(nx, ny)
+            i0, j0 = int(np.argmin(np.abs(sx))), int(np.argmin(np.abs(sy)))
+            # 가운데 줄: 몸통 밑에서 앞뒤로 한 칸씩. 막히면 그 뒤는 모두 직전 높이
+            for step in (1, -1):
+                i = i0
+                while 0 <= i + step < nx:
+                    length = abs(sx[i + step] - sx[i])
+                    if self._blocked(data, wx[i, j0], wy[i, j0], h[i, j0] + WALL_HEIGHT, step * c, step * s,
+                                     length + WALL_MARGIN) < math.inf:
+                        rest = slice(i + 1, nx) if step > 0 else slice(0, i)
+                        h[rest, :] = h[i, j0]
+                        self._row_open[rest] = False
+                        break
+                    i += step
+            # 줄마다 좌우: 가운데 점에서 옆으로 한 번씩 쏘아, 벽에 닿은 거리 바깥의 점을 채운다
+            for i in range(nx):
+                if not self._row_open[i]:
+                    self._row_open[i] = True
+                    continue
+                for side in (1, -1):
+                    reach = abs(sy[-1] if side > 0 else sy[0])
+                    hit = self._blocked(data, wx[i, j0], wy[i, j0], h[i, j0] + WALL_HEIGHT, -side * s, side * c,
+                                        reach + WALL_MARGIN)
+                    if hit < math.inf:
+                        js = [j for j in range(ny) if side * sy[j] > hit - WALL_MARGIN]
+                        if js:
+                            inner = (min(js) - 1) if side > 0 else (max(js) + 1)
+                            h[i, js] = h[i, inner if 0 <= inner < ny else j0]
         return np.clip(pos[2] - self.policy.base_height - heights, -1.0, 1.0)
 
     def observation(self, data: mujoco.MjData) -> np.ndarray:
