@@ -530,6 +530,93 @@ static void run_stairs_stall(bool thaws, int& stalls, State& end) {
   end = out.state;
 }
 
+// 문 옆 벽 뒤의 큰불을 문설주 너머로 한쪽 끝만 보고 멈추면, 보이는 끝만 겨누게 되고 물은 불에 닿지 않는다.
+// 그대로 두면 물을 쏘다가 시간이 다 되어 포기한다. 오래 쏴도 불이 그대로면 불이 온전히 보이는 자리로 옮겨서 꺼야 한다.
+static void test_restand() {
+  std::printf("restand\n");
+  const Ascii a(kTwoRooms);
+  MissionConfig cfg;
+  cfg.floors = 1;
+  cfg.top_floor = 1;
+  Mission mission(cfg);
+  mission.set_floor_map(1, a.map());
+  mission.set_viewpoints(1, {{Ascii::at(8, 3), true, 0}});
+  const Vec2 home = Ascii::at(1.5, 1.5);
+  mission.set_home(home);
+  FakeFire fire{1, Ascii::at(13, 9)};                           // 오른쪽 방, 문 위쪽 벽 바로 뒤
+  const double full_size = 1.0, part_size = 0.3, half = 0.6;
+  Robot robot{home, 0.0};
+  mission.start(1, robot.pos, 0.0);
+
+  const double dt = 0.02;
+  int found_fire = 0, fire_out = 0, done = 0, bad = 0, moved = 0;
+  double part_spray = 0.0, longest_spray = 0.0, spray_t0 = -1.0;
+  State prev = State::Idle;
+  Output out;
+  for (int step = 0; step < 60000; ++step) {
+    Input in;
+    in.time = step * dt;
+    in.x = robot.pos.x;
+    in.y = robot.pos.y;
+    in.yaw = robot.yaw;
+    const GridMap* map = mission.map(1);
+    const Vec2 lo = fire.pos + Vec2{0.0, -half}, hi = fire.pos + Vec2{0.0, half};
+    auto visible = [&](Vec2 p) {
+      const Vec2 d = p - robot.pos;
+      return norm(d) < 6.0 && std::fabs(wrap(std::atan2(d.y, d.x) - robot.yaw)) < 0.9 && map->sight(robot.pos, p);
+    };
+    const bool whole = visible(fire.pos) && visible(lo) && visible(hi);
+    std::vector<Detection> det;
+    in.det_fresh = step % 5 == 0;
+    if (in.det_fresh && fire.hp > 0.0) {
+      if (whole) {
+        det.push_back({Kind::Fire, fire.pos.x, fire.pos.y, 0.4, full_size});
+      } else if (visible(lo)) {                                 // 문설주 너머로 아래쪽 끝만 보인다
+        det.push_back({Kind::Fire, lo.x, lo.y, 0.4, part_size});
+      }
+    }
+    in.det = det.data();
+    in.n_det = static_cast<int>(det.size());
+    out = mission.step(in);
+    robot.move(out.cmd, dt);
+    if (out.spray) {
+      const Vec2 d = fire.pos - robot.pos;
+      const double aim = wrap(std::atan2(d.y, d.x) - (robot.yaw + out.pan));
+      if (whole && norm(d) < 4.0 && std::fabs(aim) < 0.2) {
+        fire.hp -= dt;                                          // 온전히 보이는 자리에서 가운데를 겨눠야 꺼진다
+      } else {
+        part_spray += dt;
+      }
+      if (spray_t0 < 0.0) spray_t0 = in.time;
+      longest_spray = std::max(longest_spray, in.time - spray_t0);
+    } else {
+      spray_t0 = -1.0;
+    }
+    if (prev == State::Extinguish && out.state == State::Approach) ++moved;
+    prev = out.state;
+    Event e;
+    while (mission.poll_event(e)) {
+      switch (e.type) {
+        case EventType::FireFound: ++found_fire; break;
+        case EventType::FireOut: ++fire_out; break;
+        case EventType::MissionDone: ++done; break;
+        case EventType::Failed:
+        case EventType::FireGiveUp:
+        case EventType::ViewpointSkipped:
+        case EventType::Stuck: ++bad; break;
+        default: break;
+      }
+    }
+    if (out.state == State::Done || out.state == State::Failed) break;
+  }
+  std::printf("  moved %d, sprayed off target %.1f s, longest spray %.1f s\n", moved, part_spray, longest_spray);
+  CHECK(out.state == State::Done && done == 1);
+  CHECK(part_spray > 10.0);                                     // 처음에는 한쪽 끝만 보이는 자리에서 쐈다
+  CHECK(moved >= 1);                                            // 그러다 자리를 옮겼다
+  CHECK(longest_spray < 30.0);                                  // 시간이 다 되도록 한자리에서 쏘지 않았다
+  CHECK(fire_out == 1 && bad == 0 && fire.hp <= 0.0);
+}
+
 static void test_stairs_stall() {
   std::printf("stairs stall\n");
   int stalls = 0;
@@ -1349,6 +1436,7 @@ int main(int argc, char** argv) {
   test_team();
   test_people();
   test_merge_fires();
+  test_restand();
   test_stairs_stall();
   test_fall_and_aim();
   test_water();

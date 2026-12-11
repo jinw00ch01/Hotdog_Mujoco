@@ -13,6 +13,9 @@
   --warn: #fbbf24;
   --danger: #f87171;
   --stairs: #b794f6;
+  --u-drone: #e879f9;
+  --u-hotdog1: #38bdf8;
+  --u-hotdog2: #a3e635;
   --radius: 10px;
   color-scheme: dark;
 }
@@ -54,6 +57,26 @@ h1, h2, h3, p { margin: 0; }
   box-shadow: 0 0 0 1px #3a1a12, 0 0 14px #ff6a3d55;
 }
 
+/* 보는 대상을 고르는 단추: 드론, Hotdog1, Hotdog2 */
+.units { display: flex; gap: 6px; }
+.units button {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 104px;
+  padding: 5px 12px 5px 10px; line-height: 1.25; border-left: 3px solid var(--c, var(--line));
+}
+.units button b { font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+.units button b::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #475569; }
+.units button.alive b::before { background: var(--c); box-shadow: 0 0 6px var(--c); }
+.units button span { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.units button.on { background: #1c2836; border-color: var(--c); box-shadow: 0 0 0 1px var(--c) inset; }
+.units button.on span { color: var(--text); }
+.tag {
+  font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  color: var(--c, var(--muted)); border: 1px solid var(--c, var(--line)); white-space: nowrap;
+}
+[data-unit="drone"] { --c: var(--u-drone); }
+[data-unit="hotdog1"] { --c: var(--u-hotdog1); }
+[data-unit="hotdog2"] { --c: var(--u-hotdog2); }
+
 .mission { display: flex; align-items: center; gap: 22px; flex: 1; flex-wrap: wrap; }
 .kv { display: flex; flex-direction: column; line-height: 1.2; }
 .kv span { font-size: 11px; color: var(--muted); }
@@ -92,14 +115,15 @@ button {
 button:hover:not(:disabled) { border-color: var(--accent); }
 button:disabled { opacity: 0.45; cursor: default; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#toggle { min-width: 96px; font-weight: 600; }
+#toggle, #team { min-width: 96px; font-weight: 600; }
 #toggle.go { background: #0f2c45; border-color: #1c4c73; color: #7dd3fc; }
+#team.go { background: #4a1510; border-color: #b4412c; color: #ffd0c2; }
 
 /* --- 배치 ---------------------------------------------------------------- */
 main {
   flex: 1; min-height: 0;
   display: grid; gap: 12px; padding: 12px;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) 320px;
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "map camera fire"
@@ -161,6 +185,7 @@ main {
 .dot.person { background: var(--person); }
 .dot.smoke { background: #a3adba55; border: 1px dashed var(--smoke); }
 .dot.vp { background: transparent; border: 1.5px solid #64748b; }
+.dot.seen-mark { background: transparent; border: 1.5px solid var(--u-drone); border-radius: 2px; transform: rotate(45deg); width: 8px; height: 8px; }
 .line { width: 18px; height: 0; display: inline-block; border-top: 2px solid; }
 .line.path { border-color: var(--accent); border-top-style: dashed; }
 .line.trail { border-color: #3b6ea8; }
@@ -169,6 +194,7 @@ main {
 .p-sensors { display: grid; grid-template-columns: 0.7fr 0.7fr 1.2fr 1fr 1.35fr 1.1fr; padding: 4px; }
 .tile { padding: 8px 10px; min-width: 0; overflow: hidden; }
 .tile > span { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.tile > span i { font-style: normal; }
 .tile b { font-size: 18px; font-weight: 600; white-space: nowrap; }
 .badge {
   font-style: normal; font-size: 10px; font-weight: 700; line-height: 1.5;
@@ -194,13 +220,14 @@ main {
 /* --- 알림 ---------------------------------------------------------------- */
 .feed { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 1; min-height: 80px; }
 .feed li {
-  display: grid; grid-template-columns: 46px 40px 1fr; gap: 8px; align-items: baseline;
+  display: grid; grid-template-columns: 46px 30px 40px 1fr; gap: 8px; align-items: baseline;
   padding: 5px 12px 5px 9px; border-left: 3px solid #334155; font-size: 13px; cursor: pointer;
 }
 .feed li:hover { background: #ffffff08; }
 .feed li.new { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: #38bdf833; } to { background: transparent; } }
 .feed time, .feed .fl { color: var(--muted); font-size: 12px; }
+.feed .who { font-size: 11px; font-weight: 700; color: var(--c, var(--muted)); }
 .feed .ev-fire { border-color: var(--fire); }
 .feed .ev-fire .tx { color: #ffb199; font-weight: 600; }
 .feed .ev-ok { border-color: var(--ok); }
@@ -231,9 +258,12 @@ main {
 .target small { color: var(--muted); font-size: 11px; }
 
 .p-fire h3 { font-size: 12px; color: var(--muted); padding: 10px 12px 4px; font-weight: 700; letter-spacing: 0.04em; }
+.plan, .note { padding: 0 12px 6px; font-size: 12px; color: var(--muted); }
+.plan b { font-weight: 700; }
+.note { padding-top: 4px; font-size: 11px; }
 .floors { padding: 0 8px 4px; display: flex; flex-direction: column; gap: 2px; }
 .frow {
-  display: grid; grid-template-columns: 38px 1fr auto; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: 34px 24px 1fr auto auto; gap: 6px; align-items: center;
   padding: 4px 6px; border-radius: 6px; font-size: 12px; min-height: 26px; cursor: pointer;
   border: 1px solid transparent;
 }
@@ -244,6 +274,16 @@ main {
 .frow .marks { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .frow em { font-style: normal; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .frow.done em { color: #6ee7b7; }
+.frow.burning b { color: #ffb199; }
+.frow .own { font-size: 10px; font-weight: 700; color: var(--c, transparent); text-decoration: none; }
+.frow .ext { display: flex; gap: 3px; }
+.frow .ext i {
+  font-style: normal; font-size: 10px; font-weight: 700; line-height: 1.5; min-width: 16px; text-align: center;
+  padding: 0 4px; border-radius: 4px; border: 1px solid; background: transparent;
+}
+.frow .ext .fire { color: var(--fire); }
+.frow .ext .smoke { color: var(--smoke); }
+.frow .ext .person { color: var(--person); }
 .frow.cur em { color: #7dd3fc; }
 .m { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .m.fire { background: var(--fire); box-shadow: 0 0 6px #ff6a3d99; }
@@ -275,6 +315,8 @@ main {
     grid-template-areas: "camera" "map" "sensors" "fire" "alerts";
   }
   .top { gap: 12px; }
+  .units { width: 100%; }
+  .units button { flex: 1; min-width: 0; }
   .feed { max-height: 320px; }
 }
 @media (prefers-reduced-motion: reduce) {

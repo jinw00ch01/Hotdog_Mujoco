@@ -49,8 +49,10 @@ class Team:
     def __init__(self, scene: Scene, policy=None, top_floor: int | None = None, return_home: bool = True,
                  walk_speed: float | None = None, verbose: bool = True, detector: str = "camera",
                  animator: HazardAnimator | None = None, fires: FireField | None = None, waters=None,
-                 controllers=None, start_gap: float = START_GAP):
+                 controllers=None, start_gap: float = START_GAP, brain=None):
         """scene: make_scene(robots=N) 으로 만든 장면. 로봇마다 보행 제어기, 감지기, 물대포, 임무를 만든다.
+
+        brain: 로봇마다의 임무 상태기계를 만드는 함수 (로봇을 가리키는 장면과 Config 를 받는다). ROS 2 로 돌릴 때 쓴다.
 
         policy: 보행 정책 (WalkPolicy). 로봇들이 같은 것을 함께 쓴다 (없으면 제어기마다 기본 정책을 읽는다).
         controllers, waters: 로봇마다의 보행 제어기와 물대포를 밖에서 만들어 넘길 수 있다 (뷰어가 수동 조종에도 쓴다).
@@ -71,7 +73,8 @@ class Team:
             water = waters[i] if waters else WaterJet(view, self.fires, WATER_SPEED, seed=1 + i)
             water.shared = n > 1
             r = MissionRunner(view, ctl, self.animator, top_floor, return_home, walk_speed, verbose, detector,
-                              self.fires, water, targets=[])
+                              self.fires, water, targets=[],
+                              brain=(lambda config, view=view: brain(view, config)) if brain else None)
             if n > 1:
                 r.team = self
                 r.tag = f"{ROBOT_NAMES[i]} "

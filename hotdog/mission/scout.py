@@ -27,10 +27,14 @@ WATCH_DT = 1.0         # 정찰을 마치고 지켜보는 동안: 초당 1장
 
 
 class ScoutRunner:
-    def __init__(self, scene: Scene, animator: HazardAnimator | None = None, verbose: bool = True, detector=None):
+    def __init__(self, scene: Scene, animator: HazardAnimator | None = None, verbose: bool = True, detector=None,
+                 brain=None):
         """animator: 불꽃을 움직이는 것. 임무 실행기(MissionRunner)와 같이 돌릴 때는 그쪽 것을 넘겨 같이 쓴다.
 
         detector: observe(data) 가 Seen 목록을 돌려주는 것. 없으면 드론 카메라 감지기(AerialDetector)다.
+        brain: 정찰 판단부를 만드는 함수 (ScoutConfig 를 받는다). 없으면 같은 프로세스 안의 C++ 라이브러리(ScoutCore)다.
+        ROS 2 로 돌릴 때는 hotdog/ros/bridge.py 의 RosScoutBrain 이 들어가, 같은 일을 토픽 너머의 정찰 노드에 맡긴다.
+        그때는 정찰을 언제 시작할지도 정찰 노드가 정한다: start() 뒤에도 "대기" 인 동안은 이착륙장에 앉아 있는다.
         """
         if scene.drone is None:
             raise ValueError("드론이 없는 장면입니다 (make_scene(drone=True))")
@@ -46,10 +50,11 @@ class ScoutRunner:
         config.floors = cfg.floors
         config.floor_height = cfg.floor_height
         config.size_x, config.size_y = cfg.size_x, cfg.size_y
-        self.core = core.ScoutCore(config)
+        self.core = (brain or core.ScoutCore)(config)
         self.out = core.ScoutOutput()
         self.events: list[core.Event] = []
         self.started = False
+        self.flying = False                                      # 정찰 판단부가 날라고 했다 (그 전에는 로터를 돌리지 않는다)
         self.next_tick = self.next_detect = 0.0
         self.t_start = 0.0
         self.scan_time: float | None = None                      # 이륙해서 정찰을 마칠 때까지 걸린 모의 시간 (s)
@@ -86,6 +91,8 @@ class ScoutRunner:
     def _drain_events(self):
         for e in self.core.events():
             self.events.append(e)
+            if e.type == core.SEV_START:
+                self.t_start = e.time
             if e.type == core.SEV_SCAN_DONE and self.scan_time is None:
                 self.scan_time = e.time - self.t_start
             if not self.verbose:
@@ -113,7 +120,9 @@ class ScoutRunner:
             self.frames += 1
         x, y, z = self.scene.drone.pos(d)
         self.out = o = self.core.step(d.time, float(x), float(y), float(z), dets)
-        self.ctl.goto((o.x, o.y, o.z), o.yaw, o.speed)
+        if o.state != core.SCOUT_IDLE:
+            self.flying = True
+            self.ctl.goto((o.x, o.y, o.z), o.yaw, o.speed)
         self._drain_events()
 
     def cameras(self):
@@ -133,7 +142,8 @@ class ScoutRunner:
             if d.time > self.next_tick:
                 self.next_tick = d.time + TICK
             self.tick()
-        self.ctl.step(d)
+        if self.flying:
+            self.ctl.step(d)
 
     def step(self):
         """드론만 돌릴 때: 제어하고 물리 스텝 하나."""
