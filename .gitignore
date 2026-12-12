@@ -13,3 +13,6 @@ logs/
 checkpoints/
 *.mp4
 MUJOCO_LOG.TXT
+
+# README 에 쓰는 영상은 저장소에 둔다
+!docs/assets/**/*.mp4
