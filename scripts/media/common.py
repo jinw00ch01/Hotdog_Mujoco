@@ -121,3 +121,44 @@ def fit_gif(src, dst, start: float | None = None, duration: float | None = None,
         if size <= limit:
             break
     return width, fps, colors, round(size, 2)
+
+
+KIND_KO = {0: "불", 1: "연기", 2: "사람"}
+
+
+def draw_seen(im: Image.Image, seen, scale: float = 1.0, shift: float = 0.0, size: int = 15, floors: bool = False,
+              kinds=None) -> Image.Image:
+    """감지 상자와 '종류 거리' 를 한글로 그린다 (hotdog/perception/camera.py 의 annotate 와 같은 상자 · 색).
+
+    seen: Seen 객체들 또는 같은 이름의 키를 가진 dict 들. floors 면 층도 적는다 (드론). kinds 로 종류 번호 → 이름을 바꾼다.
+    """
+    from hotdog.mission.core import FIRE, PERSON, SMOKE
+    from hotdog.perception.camera import COLORS
+
+    names = kinds or {FIRE: "불", SMOKE: "연기", PERSON: "사람"}
+    get = (lambda s, k: s[k]) if seen and isinstance(seen[0], dict) else getattr
+    f = font(size)
+    dr = ImageDraw.Draw(im)
+    order = sorted(seen, key=lambda s: -get(s, "distance"))
+    tags, placed = [], []
+    for s in order:
+        kind = get(s, "kind")
+        b = get(s, "box")
+        x0, y0, x1, y1 = b[0] * scale + shift, b[1] * scale, b[2] * scale + shift, b[3] * scale
+        dr.rectangle([x0, y0, x1, y1], outline=COLORS[kind], width=max(2, size // 7))
+        text = f"{names[kind]} {get(s, 'distance'):.1f} m"
+        if floors:
+            fl = get(s, "floor")
+            text = f"{names[kind]} " + ("옥상 " if fl > 10 else f"{fl}층 " if fl > 0 else "") + f"{get(s, 'distance'):.1f} m"
+        tw, th = dr.textlength(text, font=f) + 8, size + 6
+        top = y0 if kind == SMOKE else (y0 - th if y0 >= th else y1)
+        tags.append((kind, text, min(max(x0, 0), im.width - tw), top, tw, th))
+    for kind, text, x, top, tw, th in reversed(tags):       # 가까운 것부터 자리를 잡고, 겹치면 이름표를 아래로 민다
+        for k in range(8):
+            y = min(top + k * th, im.height - th)
+            if not any(x < px + pw and px < x + tw and y < py + ph and py < y + th for px, py, pw, ph in placed):
+                break
+        placed.append((x, y, tw, th))
+        dr.rectangle([x, y, x + tw, y + th], fill=COLORS[kind])
+        dr.text((x + 4, y + 2), text, font=f, fill=(0, 0, 0))
+    return im

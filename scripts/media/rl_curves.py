@@ -51,7 +51,7 @@ with open(OUT / "curves.csv", "w", newline="") as fh:
     w = csv.writer(fh)
     w.writerow(["iteration", "run", "run_iteration"] + tags)
     for it, run, rit, vals in rows:
-        w.writerow([it, run, rit] + [f"{vals[t]:.6g}" if t in vals else "" for t in tags])
+        w.writerow([it, run, rit] + [f"{vals[t]:.4g}" if t in vals else "" for t in tags])
 
 
 def series(tag):

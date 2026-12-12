@@ -7,11 +7,15 @@
     .venv/bin/python scripts/hud_capture.py --video hud.mp4 --start \\
         --until "m => Object.values(m.units).every(u => u.kind !== 'robot' || u.status.state === 7)"   # 시작부터 끝까지
 
+    .venv/bin/python scripts/hud_capture.py --out hud.png --rects hud.json      # 그림과 함께 화면 요소들의 자리(JSON)
+
 HUD 가 떠 있어야 한다 (scripts/ros_up.sh). --unit 은 처음에 볼 대상(drone, hotdog1, hotdog2)이다.
 --start 는 autostart:=false 로 띄운 임무를 녹화가 시작된 뒤에 시작시킨다 (HUD 의 "임무 개시" 와 같다).
 HUD 상태 m 의 모양은 ros2/hotdog_hud/hotdog_hud/hud_node.py 의 snapshot 에 있다 (m.units.<대상>.pose · status …).
 영상은 실제 시간에 맞춰 찍는다: 화면을 찍는 것이 늦어지면 앞 장면을 되풀이해 넣어서 영상의 1초가 실제 1초가 되게 한다.
 --times 를 주면 영상의 장면마다 그때의 모의 시간을 적어 둔다 (나중에 모의 시간으로 잘라 붙이려고).
+--rects 는 그림을 찍은 직후의 화면 크기, devicePixelRatio 와 단추 · 체크 상자 · 탭 · 카드 같은 요소마다의 id, class, 글,
+title, disabled · checked, getBoundingClientRect 를 JSON 으로 남긴다 (그림 위에 번호나 상자를 그릴 때 쓴다).
 
 google-chrome 과 파이썬 websockets 패키지가 있어야 한다 (.venv 에는 mujoco-studio 를 따라 들어와 있다).
 """
@@ -27,6 +31,35 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+
+
+# --rects 가 자리를 적는 요소들
+RECT_SELECTOR = ("button, input, label.check, #units > *, #tabs > *, #cams > *, section.card, .card-head, .tile, .stat, "
+                 "#alerts > li, #floors > *, header .kv, #state, .link, .legend span, #target, #plan, #map, #cam, #seen, "
+                 "#truth")
+RECTS_JS = """(() => {
+  const round = (v) => Math.round(v * 100) / 100;
+  const rects = [];
+  for (const el of document.querySelectorAll(%s)) {
+    const r = el.getBoundingClientRect();
+    const box = el.matches('input[type=checkbox]') ? el : el.querySelector(':scope > input[type=checkbox]');
+    const style = getComputedStyle(el);
+    rects.push({
+      tag: el.tagName.toLowerCase(), id: el.id || '', class: typeof el.className === 'string' ? el.className : '',
+      parent: el.parentElement ? el.parentElement.id || '' : '', data: Object.assign({}, el.dataset),
+      text: (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60), title: el.title || '',
+      disabled: !!el.disabled, checked: box ? box.checked : null,
+      visible: r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none',
+      x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height),
+    });
+  }
+  return {
+    url: location.href, viewport: { width: innerWidth, height: innerHeight }, devicePixelRatio,
+    unit: typeof S !== 'undefined' ? S.unit : null, floor: typeof S !== 'undefined' ? S.floor : null,
+    camera: typeof S !== 'undefined' ? S.cams[S.unit] || null : null,
+    sim_time: typeof S !== 'undefined' && S.m ? S.m.t : null, selector: %s, rects,
+  };
+})()""" % (json.dumps(RECT_SELECTOR), json.dumps(RECT_SELECTOR))
 
 
 async def run(args) -> int:
@@ -104,6 +137,9 @@ async def run(args) -> int:
                 shot = await call("Page.captureScreenshot", format="png")
                 Path(args.out).write_bytes(base64.b64decode(shot["data"]))
                 print(f"그림: {args.out}")
+                if args.rects:
+                    Path(args.rects).write_text(json.dumps(await js(RECTS_JS), ensure_ascii=False, indent=1))
+                    print(f"요소 자리: {args.rects}")
 
             if args.video:
                 w, h = int(args.width * args.scale), int(args.height * args.scale)
@@ -171,6 +207,7 @@ def main():
     ap.add_argument("--url", default="http://127.0.0.1:8080/", help="HUD 주소")
     ap.add_argument("--unit", help="처음에 볼 대상: drone, hotdog1, hotdog2 (기본은 드론)")
     ap.add_argument("--out", type=Path, help="그림 파일 (png)")
+    ap.add_argument("--rects", type=Path, help="그림을 찍은 직후의 화면 요소 자리를 적을 JSON 파일 (--out 과 함께)")
     ap.add_argument("--video", type=Path, help="영상 파일 (mp4)")
     ap.add_argument("--width", type=int, default=1600)
     ap.add_argument("--height", type=int, default=900)
@@ -195,6 +232,8 @@ def main():
     args = ap.parse_args()
     if not args.out and not args.video:
         ap.error("--out 이나 --video 가운데 하나는 줘야 합니다.")
+    if args.rects and not args.out:
+        ap.error("--rects 는 --out 과 함께 씁니다.")
     if args.video and not (args.until or args.duration):
         ap.error("--video 에는 --until 이나 --duration 이 있어야 합니다.")
     sys.exit(asyncio.run(run(args)))
