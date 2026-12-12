@@ -224,6 +224,7 @@ scripts/ros_up.sh seed:=1 autostart:=false | tee build/demo/hud.log
   `scripts/hud_capture.py --out hud.png` 는 한 장만 찍고, `--unit hotdog1 --when "m => m.units.hotdog1.cannon.spray"` 처럼
   볼 대상과 찍을 순간을 고를 수 있다 (아래의 HUD 그림을 이렇게 찍었다).
 - 두 번째 실행의 가운데만 빨리 감는다 (`--speed`, 기본 2. 16 을 주면 영상이 3분 49초로 줄고 1600x900 이 유지된다). 영상이 19 MiB 를 넘으면 화질을 낮추고, 그래도 넘으면 1280x720 으로 줄인다
+- `--hud-only` 를 주면 HUD 에서 돌린 실행만 담는다 (임무 개시와 임무 완료는 실제 속도, 그 사이는 `--speed` 배속. 2배속이면 6분 30초, 1600x900)
   (`--max-mib`). `--sheet out.png` 는 장면 아홉 개를 한 장씩 뽑아 한 그림으로 붙이고 (위의 그림), `--stills docs/images` 는 이 문서의
   계단 오르기 · 임무 장면 · 물줄기 그림을 카메라 영상에서 뽑는다. `--no-hud` 는 HUD 녹화 없이 카메라 장면만 붙인다.
 

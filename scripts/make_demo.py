@@ -206,6 +206,8 @@ def main():
     ap.add_argument("--speed", type=float, default=2.0, help="두 번째 실행의 가운데를 빨리 감는 배속")
     ap.add_argument("--summary", default="", help="마지막 화면의 둘째 줄 (없으면 기록에서 만든다)")
     ap.add_argument("--no-hud", action="store_true", help="HUD 녹화 없이 카메라 장면만 붙인다 (확인용)")
+    ap.add_argument("--hud-only", action="store_true",
+                    help="HUD 에서 돌린 실행만 담는다: 임무 개시 (실제 속도) → 빨리 감기 → 임무 완료 (실제 속도)")
     ap.add_argument("--stills", type=Path, metavar="DIR",
                     help="카메라 영상에서 README 의 그림(walk_stairs · mission_frames · water_jet)만 뽑아 DIR 에 두고 끝낸다")
     ap.add_argument("--sheet", type=Path, help="장면마다 한 장씩 뽑아 한 그림으로 붙여 둘 파일 (README 용)")
@@ -258,40 +260,41 @@ def main():
         stills(src, args.stills, cam, streams, h1, h2, tmp)
         return
 
-    # --- 시작 ---
-    card(tmp / "title.png", "Hotdog", "불이 난 10층 건물에서 드론 한 대와 사족보행 로봇 두 대가 불을 찾아 끕니다")
-    still("title", 3.0, "시작")
+    if not args.hud_only:
+        # --- 시작 ---
+        card(tmp / "title.png", "Hotdog", "불이 난 10층 건물에서 드론 한 대와 사족보행 로봇 두 대가 불을 찾아 끕니다")
+        still("title", 3.0, "시작")
 
-    # --- 역할 ---
-    fire_floor = when(cam, "드론", "화재 층 확인")
-    split("drone", fire_floor, fire_floor + 12.0,
-          "1층부터 옥상까지 건물 밖을 훑으며 불이 난 층과 그 안의 불, 연기, 사람을 찾습니다")
-    a = when(cam, "Hotdog1", "소화 시작", h1, 2)
-    split("hotdog1", a - 7.0, when(cam, "Hotdog1", "불 꺼짐", h1, 2) + 2.0,
-          f"드론이 찾아 준 {h1}층을 맡았습니다. 방을 하나씩 살피다가 불이 보이면 물대포로 끕니다")
-    a = when(cam, "Hotdog2", "소화 시작", h2, 3)
-    split("hotdog2", a - 7.0, when(cam, "Hotdog2", "불 꺼짐", h2, 3) + 2.0,
-          f"{h2}층을 맡았습니다. 계단은 Hotdog1과 번갈아 쓰고, 사람을 만나면 위치를 알린 뒤 비켜 갑니다")
+        # --- 역할 ---
+        fire_floor = when(cam, "드론", "화재 층 확인")
+        split("drone", fire_floor, fire_floor + 12.0,
+              "1층부터 옥상까지 건물 밖을 훑으며 불이 난 층과 그 안의 불, 연기, 사람을 찾습니다")
+        a = when(cam, "Hotdog1", "소화 시작", h1, 2)
+        split("hotdog1", a - 7.0, when(cam, "Hotdog1", "불 꺼짐", h1, 2) + 2.0,
+              f"드론이 찾아 준 {h1}층을 맡았습니다. 방을 하나씩 살피다가 불이 보이면 물대포로 끕니다")
+        a = when(cam, "Hotdog2", "소화 시작", h2, 3)
+        split("hotdog2", a - 7.0, when(cam, "Hotdog2", "불 꺼짐", h2, 3) + 2.0,
+              f"{h2}층을 맡았습니다. 계단은 Hotdog1과 번갈아 쓰고, 사람을 만나면 위치를 알린 뒤 비켜 갑니다")
 
-    # --- 시나리오: 개시부터 임무 완료까지 ---
-    start = when(cam, "드론", "정찰 시작")
-    scene("drone", start, min(start + 6.5, fire_floor), "시나리오를 시작합니다. 드론이 먼저 떠서 외벽을 따라 올라갑니다")
-    go = when(cam, "Hotdog1", "임무 시작")
-    floors = when(cam, "드론", "정찰 끝")
-    scene("drone", floors - 5.0, floors + 2.0, f"드론이 {floors - start:.0f}초 만에 정찰을 마쳤습니다. 불이 난 곳은 {h2}층과 {h1}층입니다")
-    scene("hotdog1", go - 1.0, go + 8.0, f"Hotdog1이 {h1}층으로, Hotdog2가 {h2}층으로 출발합니다")
-    waits = [t for t, u, f, n in cam if u == "Hotdog2" and n.startswith("사람을 기다림 (person")]
-    if waits:
-        scene("hotdog2", waits[0] - 4.0, waits[0] + 6.0, "사람이 앞을 지나가면 멈춰서 기다립니다")
-    a = when(cam, "Hotdog1", "계단 진입")
-    scene("hotdog1", a + 3.0, a + 13.0, "비상계단은 강화학습으로 익힌 걸음으로 올라갑니다", sheet=True)
-    a = when(cam, "Hotdog2", "소화 시작", h2, 1)
-    scene("hotdog2", a - 5.0, when(cam, "Hotdog2", "불 꺼짐", h2, 1) + 1.5, f"{h2}층에서 불을 찾아 물대포로 끕니다", sheet=True)
-    a = when(cam, "Hotdog1", "소화 시작", h1, -1)
-    scene("hotdog1", a - 5.0, when(cam, "Hotdog1", "불 꺼짐", h1, -1) + 1.5, f"{h1}층에 남은 마지막 불을 끕니다")
-    done = max(when(cam, "Hotdog1", "임무 완료"), when(cam, "Hotdog2", "임무 완료"))
-    last = "hotdog1" if when(cam, "Hotdog1", "임무 완료") >= when(cam, "Hotdog2", "임무 완료") else "hotdog2"
-    scene(last, done - 7.0, done + 3.0, f"두 대 모두 출입구로 돌아왔습니다. 시작한 지 {int(done) // 60}분 {int(done) % 60}초 만입니다", sheet=True)
+        # --- 시나리오: 개시부터 임무 완료까지 ---
+        start = when(cam, "드론", "정찰 시작")
+        scene("drone", start, min(start + 6.5, fire_floor), "시나리오를 시작합니다. 드론이 먼저 떠서 외벽을 따라 올라갑니다")
+        go = when(cam, "Hotdog1", "임무 시작")
+        floors = when(cam, "드론", "정찰 끝")
+        scene("drone", floors - 5.0, floors + 2.0, f"드론이 {floors - start:.0f}초 만에 정찰을 마쳤습니다. 불이 난 곳은 {h2}층과 {h1}층입니다")
+        scene("hotdog1", go - 1.0, go + 8.0, f"Hotdog1이 {h1}층으로, Hotdog2가 {h2}층으로 출발합니다")
+        waits = [t for t, u, f, n in cam if u == "Hotdog2" and n.startswith("사람을 기다림 (person")]
+        if waits:
+            scene("hotdog2", waits[0] - 4.0, waits[0] + 6.0, "사람이 앞을 지나가면 멈춰서 기다립니다")
+        a = when(cam, "Hotdog1", "계단 진입")
+        scene("hotdog1", a + 3.0, a + 13.0, "비상계단은 강화학습으로 익힌 걸음으로 올라갑니다", sheet=True)
+        a = when(cam, "Hotdog2", "소화 시작", h2, 1)
+        scene("hotdog2", a - 5.0, when(cam, "Hotdog2", "불 꺼짐", h2, 1) + 1.5, f"{h2}층에서 불을 찾아 물대포로 끕니다", sheet=True)
+        a = when(cam, "Hotdog1", "소화 시작", h1, -1)
+        scene("hotdog1", a - 5.0, when(cam, "Hotdog1", "불 꺼짐", h1, -1) + 1.5, f"{h1}층에 남은 마지막 불을 끕니다")
+        done = max(when(cam, "Hotdog1", "임무 완료"), when(cam, "Hotdog2", "임무 완료"))
+        last = "hotdog1" if when(cam, "Hotdog1", "임무 완료") >= when(cam, "Hotdog2", "임무 완료") else "hotdog2"
+        scene(last, done - 7.0, done + 3.0, f"두 대 모두 출입구로 돌아왔습니다. 시작한 지 {int(done) // 60}분 {int(done) % 60}초 만입니다", sheet=True)
 
     # --- HUD ---
     if not args.no_hud:
@@ -311,23 +314,24 @@ def main():
                    f"[0:v]{pts}fps={FPS},scale={W}:{H}:flags=lanczos[v];[v][1:v]overlay=0:0,format=yuv420p", *ENC, out)
             add(out, (c1 - c0) / speed, note, sheet)
 
-        # 각 부분이 하는 일: 화면에 보이는 로봇이 불을 가장 오래 끄던 때의 화면 위에 한 부분씩 짚는다
-        shown = times.get("unit") or []
-        spans = []
-        for t, who, f, name in hud:
-            if who != "드론" and name.startswith("소화 시작"):
-                end = next((t2 for t2, w2, f2, n2 in hud if w2 == who and t2 > t and n2.startswith("불 꺼짐")), t)
-                i0, i1 = int(at(t) * hud_fps), int(at(end) * hud_fps)
-                if not shown or (shown[i0] == shown[i1] == who.lower()):
-                    spans.append((end - t, t))
-        if not spans:
-            sys.exit("HUD 녹화에서 화면에 보이는 로봇이 불을 끄는 구간을 찾지 못했습니다.")
-        c = at(max(spans)[1] - 1.5)
-        each = 4.5
-        for k, (box, text, where) in enumerate(HUD_PARTS):
-            ov = tmp / f"hud_part{k}.png"
-            hud_overlay(ov, box=box, text=text, at=where)
-            hud_part(c + k * each, c + (k + 1) * each, ov, "HUD: " + text.replace("\n", " "), sheet=k == 3)
+        if not args.hud_only:
+            # 각 부분이 하는 일: 화면에 보이는 로봇이 불을 가장 오래 끄던 때의 화면 위에 한 부분씩 짚는다
+            shown = times.get("unit") or []
+            spans = []
+            for t, who, f, name in hud:
+                if who != "드론" and name.startswith("소화 시작"):
+                    end = next((t2 for t2, w2, f2, n2 in hud if w2 == who and t2 > t and n2.startswith("불 꺼짐")), t)
+                    i0, i1 = int(at(t) * hud_fps), int(at(end) * hud_fps)
+                    if not shown or (shown[i0] == shown[i1] == who.lower()):
+                        spans.append((end - t, t))
+            if not spans:
+                sys.exit("HUD 녹화에서 화면에 보이는 로봇이 불을 끄는 구간을 찾지 못했습니다.")
+            c = at(max(spans)[1] - 1.5)
+            each = 4.5
+            for k, (box, text, where) in enumerate(HUD_PARTS):
+                ov = tmp / f"hud_part{k}.png"
+                hud_overlay(ov, box=box, text=text, at=where)
+                hud_part(c + k * each, c + (k + 1) * each, ov, "HUD: " + text.replace("\n", " "), sheet=k == 3)
         # 한 번 더: 개시 (실제 속도) → 빨리 감기 → 임무 완료 (실제 속도)
         c_start = at(when(hud, "드론", "정찰 시작"))
         c_done = min(at(max(when(hud, "Hotdog1", "임무 완료"), when(hud, "Hotdog2", "임무 완료"))), total - 3.0)
@@ -338,16 +342,17 @@ def main():
         hud_overlay(tmp / "hud_done.png", tag="임무 완료 (실제 속도)")
         hud_part(c_done - 4.0, min(c_done + 4.0, total), tmp / "hud_done.png", "HUD: 임무 완료", sheet=True)
 
-    # --- 끝 ---
-    summary = args.summary
-    if not summary:
-        result = json.loads((src / "cams_result.json").read_text())
-        fires = (f"불 {result['fires_out']}곳을 모두 끄고" if result["fires_out"] == result["fires_total"]
-                 else f"불 {result['fires_total']}곳 가운데 {result['fires_out']}곳을 끄고")
-        summary = (f"{fires} 불이 난 층에서 사람 {result['people_found']}명을 찾았습니다. "
-                   f"{int(done) // 60}분 {int(done) % 60}초 걸렸습니다")
-    card(tmp / "end.png", "임무 완료", summary, "github.com/jinw00ch01/Hotdog_Mujoco")
-    still("end", 4.0, "끝")
+    if not args.hud_only:
+        # --- 끝 ---
+        summary = args.summary
+        if not summary:
+            result = json.loads((src / "cams_result.json").read_text())
+            fires = (f"불 {result['fires_out']}곳을 모두 끄고" if result["fires_out"] == result["fires_total"]
+                     else f"불 {result['fires_total']}곳 가운데 {result['fires_out']}곳을 끄고")
+            summary = (f"{fires} 불이 난 층에서 사람 {result['people_found']}명을 찾았습니다. "
+                       f"{int(done) // 60}분 {int(done) % 60}초 걸렸습니다")
+        card(tmp / "end.png", "임무 완료", summary, "github.com/jinw00ch01/Hotdog_Mujoco")
+        still("end", 4.0, "끝")
 
     listing = tmp / "list.txt"
     listing.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
