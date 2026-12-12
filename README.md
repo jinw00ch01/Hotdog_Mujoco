@@ -178,9 +178,9 @@ flowchart LR
     <td width="33%" align="center"><img src="docs/images/rooftop.png" alt="옥상의 대피 장소와 설비"><br><sub><b>옥상.</b> H 표시가 대피 장소다. 아래 계단이 막힌 사람들이 올라와 손을 흔들고, 드론이 위에서 본다.</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/objects/stairs_cutaway.png" alt="ㄷ자 비상계단"><br><sub><b>비상계단.</b> 단 높이 15 cm, 디딤판 28 cm, 폭 1.3 m 의 ㄷ자 계단. 폭이 좁아 한 구간에 로봇 한 대만 들어간다.</sub></td>
+    <td align="center"><img src="docs/assets/objects/stairs_cutaway.png" alt="ㄷ자 비상계단"><br><sub><b>비상계단.</b> 외벽을 반투명하게 그린 북동쪽 계단실. 단 높이 15 cm, 디딤판 28 cm, 폭 1.3 m 의 ㄷ자 계단이고 한 구간에 로봇 한 대만 들어간다.</sub></td>
     <td align="center"><img src="docs/images/street.png" alt="출입구 앞 거리와 소방차"><br><sub><b>거리.</b> 소방차, 주차 차량, 라바콘, 소화전, 가로수. 출입구 앞이 로봇의 출발점이자 복귀점이다.</sub></td>
-    <td align="center"><img src="docs/assets/objects/drone_pad_street.png" alt="드론 이착륙장"><br><sub><b>이착륙장.</b> 출입구 동쪽 도로 위. 드론이 여기서 떠서 정찰한다.</sub></td>
+    <td align="center"><img src="docs/assets/objects/drone_pad_street.png" alt="드론 이착륙장"><br><sub><b>이착륙장.</b> 도로 위의 초록 원. 드론이 여기서 떠서 정찰한다. 출입구 앞에 Hotdog 두 대가 서 있다.</sub></td>
   </tr>
 </table>
 
@@ -189,7 +189,7 @@ flowchart LR
 <table>
   <tr>
     <td width="50%" align="center"><img src="docs/assets/objects/hotdog_parts.png" alt="Hotdog 의 부품. 물탱크, 물대포, 라이다, Body 카메라"><br><sub><b>Hotdog.</b> Unitree Go2 에 물탱크(1 kg), 팬 · 틸트 물대포, 360도 라이다, IMU, Body 카메라를 붙였다. 모두 17.0 kg.</sub></td>
-    <td width="50%" align="center"><img src="docs/assets/objects/drone_parts.png" alt="정찰 드론 Skydio X2"><br><sub><b>정찰 드론.</b> Skydio X2 (1.325 kg)에 앞 카메라와 아래 카메라를 붙였다.</sub></td>
+    <td width="50%" align="center"><img src="docs/assets/objects/drone_parts.png" alt="정찰 드론 Skydio X2"><br><sub><b>정찰 드론.</b> Skydio X2 (1.325 kg)에 앞 카메라(화각 70도)와 아래 카메라(80도)를 붙였다. 카메라는 모양이 없어 자리를 파란 동그라미로 표시했다.</sub></td>
   </tr>
 </table>
 
@@ -200,23 +200,28 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불과 연기는 충돌�
 <table>
   <tr>
     <td width="25%" align="center"><img src="docs/assets/objects/fire_normal.gif" alt="일렁이는 보통 불"><br><sub><b>보통 불.</b> HP 100. 물 구슬 300개를 맞으면 꺼진다.</sub></td>
-    <td width="25%" align="center"><img src="docs/images/big_fire.png" alt="천장까지 닿는 큰불"><br><sub><b>큰불.</b> 불꽃이 천장까지 닿는다. HP 300. 층마다 두 곳.</sub></td>
-    <td width="25%" align="center"><img src="docs/images/stair_fire.png" alt="계단참의 불"><br><sub><b>계단참의 불.</b> 반 층 위에 있다. 계단 앞에 서서 4 m 거리에서 쏘아 끈다.</sub></td>
-    <td width="25%" align="center"><img src="docs/assets/objects/smoke_window.png" alt="창밖으로 새는 연기"><br><sub><b>창밖 연기.</b> 유리벽 밖으로 올라가는 연기. 드론이 밖에서 보는 단서다.</sub></td>
+    <td width="25%" align="center"><img src="docs/assets/objects/fire_big.png" alt="천장까지 닿는 큰불"><br><sub><b>큰불.</b> 불꽃이 천장까지 닿는다. HP 300. 층마다 두 곳.</sub></td>
+    <td width="25%" align="center"><img src="docs/assets/objects/fire_stair.png" alt="계단참의 불"><br><sub><b>계단참의 불.</b> 반 층 위에 있다. 계단 앞에 서서 4 m 거리에서 쏘아 끈다.</sub></td>
+    <td width="25%" align="center"><img src="docs/assets/objects/smoke_window.png" alt="창밖으로 새는 연기"><br><sub><b>창밖 연기.</b> 불이 난 6층과 8층의 창틈 일곱 곳에서 새는 연기. 드론이 밖에서 보는 단서다.</sub></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/assets/objects/fire_extinguish.gif" alt="물 구슬이 포물선으로 날아가 불에 맞고 불이 꺼지는 장면" width="560"><br>
-  <sub>물은 노즐에서 1초에 90개씩 나가는 구슬이다. 포물선으로 날아가 불의 부피에 들어간 구슬만큼 HP 가 준다. 벽이나 가구에 먼저 닿으면 튀고 만다.</sub>
+  <img src="docs/assets/objects/ember.png" alt="같은 불을 세기 1.0, 0.2, 0 으로 놓은 세 장면. 온전한 불꽃, 속불꽃과 잉걸불, 그을음 자국" width="900"><br>
+  <sub>HP 가 줄면 불꽃 갈래가 하나씩 사라진다. 왼쪽부터 세기 1.0, 0.2, 0 이다. 꺼진 자리에는 그을음만 남는다.</sub>
+</p>
+
+<p align="center">
+  <a href="docs/assets/objects/fire_extinguish.mp4"><img src="docs/assets/objects/fire_extinguish.gif" alt="Hotdog1 이 방 문 앞에서 물 구슬을 쏘아 불을 끄는 장면" width="560"></a><br>
+  <sub>8층에서 불 하나를 끄는 Hotdog1 (실제 속도, 쏘기 시작해서 꺼질 때까지 5.2초). 물은 노즐에서 1초에 90개씩 나가는 구슬이다. 포물선으로 날아가 불의 부피에 들어간 구슬만큼 HP 가 준다. 벽이나 가구에 먼저 닿으면 튀고 만다.</sub>
 </p>
 
 ### 사람
 
 <table>
   <tr>
-    <td width="55%" align="center"><img src="docs/assets/objects/people_kinds.png" alt="서 있는 사람, 쓰러진 사람, 걷는 사람, 손을 흔드는 사람"><br><sub><b>네 가지 역할.</b> 제자리에 서 있거나 쓰러진 사람, 층 안을 돌아다니는 사람, 비상계단으로 대피하는 사람, 옥상에서 손을 흔드는 사람.</sub></td>
-    <td width="45%" align="center"><img src="docs/assets/objects/people_evacuate.gif" alt="대피하는 사람들"><br><sub><b>대피.</b> 아래 계단에 불이 없으면 1층으로 내려가 인도에 모이고, 막혔으면 옥상으로 올라간다.</sub></td>
+    <td width="55%" align="center"><img src="docs/assets/objects/people_kinds.png" alt="서 있는 사람, 쓰러진 사람, 걷는 사람, 손을 흔드는 사람"><br><sub><b>사람의 모습.</b> 왼쪽부터 서 있는 사람, 쓰러진 사람, 층 안을 돌아다니는 사람, 옥상에서 손을 흔드는 사람. 씨앗 1 에는 47명이 있다 (서 있는 17, 쓰러진 1, 돌아다니는 10, 대피하는 17, 옥상 2).</sub></td>
+    <td width="45%" align="center"><img src="docs/assets/objects/people_evacuate.gif" alt="대피하는 사람들"><br><sub><b>대피.</b> 3층에서 내려온 사람이 1층 출입구로 나온다 (실제 속도). 아래 계단에 불이 없으면 이렇게 1층으로 내려가 인도에 모이고, 막혔으면 옥상으로 올라간다.</sub></td>
   </tr>
 </table>
 
@@ -226,7 +231,7 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불과 연기는 충돌�
 
 <p align="center">
   <img src="docs/assets/objects/props_catalog.png" alt="소품을 종류마다 하나씩 그려 늘어놓은 그림" width="900"><br>
-  <sub>소품 40종. 약 850개가 놓인다. 가구는 지도에서 길을 막고, 카메라와 물줄기를 가린다. 상자는 밀리는 물체다.</sub>
+  <sub>소품 40종 (실내 29, 거리 7, 옥상 4). 칸마다 이름과 크기가 적혀 있다. 장면에는 약 850개가 놓인다. 가구는 지도에서 길을 막고, 카메라와 물줄기를 가린다. 상자는 밀리는 물체다.</sub>
 </p>
 
 ## 5. 보행 강화학습
@@ -299,7 +304,7 @@ Hotdog 와 드론은 카메라로 불, 연기, 사람을 찾고 거리를 잰다
 
 <p align="center">
   <img src="docs/assets/perception/hotdog_pipeline.png" alt="Body 카메라 한 장면이 감지 결과가 되는 순서. 컬러 그림, 세그멘테이션, 깊이를 잰 픽셀, 상자와 거리" width="900"><br>
-  <sub>Hotdog 의 Body 카메라 한 장이 감지 결과가 되는 순서.</sub>
+  <sub>Hotdog 의 Body 카메라 한 장이 감지 결과가 되는 순서. (a) 컬러 그림, (b) 세그멘테이션 (불 빨강, 연기 회색, 사람 파랑), (c) 깊이를 잰 픽셀 1500개, (d) 결과. 8층의 이 자리에서는 불 둘(6.0 m, 8.0 m), 연기 둘(5.7 m, 6.4 m), 사람 하나(4.3 m)가 나왔다.</sub>
 </p>
 
 1. 세그멘테이션 그림을 그린다. 픽셀마다 어떤 도형이 찍혔는지 나온다.
@@ -310,9 +315,9 @@ Hotdog 와 드론은 카메라로 불, 연기, 사람을 찾고 거리를 잰다
 ### Hotdog
 
 <p align="center">
-  <img src="docs/assets/perception/hotdog_detect.gif" alt="Hotdog 의 Body 카메라 영상. 불, 연기, 사람에 상자와 거리가 붙어 있다" width="48%">
+  <a href="docs/assets/perception/hotdog_detect.mp4"><img src="docs/assets/perception/hotdog_detect.gif" alt="Hotdog2 의 Body 카메라 영상. 불, 연기, 사람에 상자와 거리가 붙어 있고 로봇이 불로 다가간다" width="48%"></a>
   <img src="docs/images/detections.png" alt="여러 자리에서 본 감지 결과" width="48%"><br>
-  <sub>왼쪽은 임무 중인 Hotdog 의 Body 카메라다. 상자 위 숫자가 거리이고 빨강은 불, 회색은 연기, 파랑은 사람이다. 오른쪽은 여러 자리에서 본 감지 결과다.</sub>
+  <sub>왼쪽은 6층에서 불로 다가가는 Hotdog2 의 Body 카메라다 (실제 속도, 누르면 22초 영상). 상자 위 숫자가 거리이고 빨강은 불, 회색은 연기, 파랑은 사람이다. 8.5초 동안 가장 가까운 불까지의 거리가 5.2 m 에서 1.9 m 로 준다. 오른쪽은 여러 자리에서 본 감지 결과다.</sub>
 </p>
 
 Body 카메라는 640x360, 세로 시야각 75도이고 초당 5장을 본다. 불은 10 m, 연기는 9 m, 사람은 8 m 안의 것만 믿는다. 로봇이 있는 층의 것만 받는다. 그림 한 장을 보는 데 평균 8 ms 다.
@@ -320,34 +325,46 @@ Body 카메라는 640x360, 세로 시야각 75도이고 초당 5장을 본다. �
 라이다는 광선 360개를 `mj_multiRay` 로 한 번에 쏘아 둘레의 장애물까지 거리를 잰다 (15 m, 10 Hz). 걸어 다니는 사람은 사람 추적기가 맡는다. 라이다 자리에서 7 m 안에 있고 시선이 벽에 막히지 않는 사람의 자리와 속도를 10 Hz 로 낸다.
 
 <p align="center">
-  <img src="docs/images/lidar_floor1.png" alt="1층을 위에서 본 그림. 하늘색 점이 라이다 광선이 맞은 곳이다" width="560"><br>
-  <sub>1층에서 본 라이다. 하늘색 점이 광선이 맞은 곳이다.</sub>
+  <img src="docs/assets/perception/lidar.gif" alt="8층을 위에서 본 그림. 걸어가는 Hotdog1 에서 라이다 광선 360개가 벽과 가구까지 뻗는다" width="48%">
+  <img src="docs/assets/perception/people_tracker.png" alt="같은 그림의 한 순간. 반지름 7 m 원 안의 사람 세 명이 Hotdog1 과 초록 선으로 이어져 있다" width="48%"><br>
+  <sub>왼쪽은 8층을 걷는 Hotdog1 의 라이다다 (실제 속도). 하늘색 선이 광선 360개이고 파란 점이 맞은 곳이다. 오른쪽은 사람 추적기의 한 순간이다. 초록 원(반지름 7 m) 안에서 가리지 않고 보인 사람 3명(3.3 m, 4.1 m, 6.9 m)이 초록 점이다.</sub>
 </p>
 
 ### 드론
 
 <p align="center">
   <img src="docs/assets/perception/drone_pipeline.png" alt="드론 앞 카메라 한 장면. 유리 너머 컬러 그림, 유리만 찍힌 세그멘테이션, 유리를 뺀 세그멘테이션, 결과" width="900"><br>
-  <sub>드론 앞 카메라. 세그멘테이션은 반투명한 유리도 불투명하게 그린다. 유리를 빼고 그려야 안이 보인다.</sub>
+  <sub>드론 앞 카메라. 세그멘테이션은 반투명한 유리도 불투명하게 그린다. (b) 유리를 넣고 그리면 유리(초록)가 화면의 54.8% 를 덮어 창밖 연기만 보인다. (c) 유리를 빼고 그리면 안의 불, 연기, 사람이 보인다. (d) 이 한 장에서 감지 22개가 나왔다 (불 5, 연기 6, 사람 6, 창밖 연기 5).</sub>
 </p>
 
 <p align="center">
-  <img src="docs/assets/perception/drone_detect.gif" alt="외벽을 따라 올라가는 드론의 앞 카메라 영상" width="48%">
+  <a href="docs/assets/perception/drone_detect.mp4"><img src="docs/assets/perception/drone_detect.gif" alt="정찰 중인 드론의 카메라 영상. 창 너머의 불, 연기, 사람과 옥상의 사람에 상자, 층, 거리가 붙어 있다" width="48%"></a>
   <img src="docs/images/drone_scan.png" alt="정찰 중인 드론 카메라의 여섯 장면" width="48%"><br>
-  <sub>왼쪽은 외벽을 훑는 드론의 앞 카메라다. 오른쪽은 정찰의 여섯 장면이고 윗줄 오른쪽이 아래 카메라로 본 옥상이다.</sub>
+  <sub>왼쪽은 정찰 중인 드론의 카메라다 (실제 속도, 누르면 정찰 전체 34.5초 영상). 앞 4초는 남쪽 외벽을 따라 올라가는 앞 카메라이고 뒤 3초는 옥상의 두 사람을 내려다보는 아래 카메라다. 상자에 종류, 층, 거리가 적힌다. 오른쪽은 정찰의 여섯 장면이다.</sub>
 </p>
 
 드론 카메라는 960x540 이고 30 m 안의 불과 연기, 22 m 안의 사람을 받는다. 층은 본 것의 높이로 정한다. 같은 층의 가까운 감지를 묶어 세 번 이상 보인 것만 믿고, 불이나 실내 연기가 확인된 층을 화재 층으로 보고한다.
 
 ### 평가
 
-로봇을 층마다 빈 자리 100곳(모두 1000곳)에 세우고 본 결과를 시뮬레이터의 정답과 견줬다 (씨앗 1).
+Hotdog 는 층마다 빈 자리 200곳(모두 2000곳)에, 드론은 외벽 앞 400곳과 옥상 위 100곳에 놓고 그림 한 장씩 본 결과를 시뮬레이터의 정답과 견줬다 (씨앗 1, 감지 5028건).
 
-| 종류 | 감지 수 | 위치 오차 중앙값 | 90% | 최대 |
-|---|---|---|---|---|
-| 불 | 97 | 0.18 m | 0.57 m | 0.94 m |
-| 사람 | 79 | 0.10 m | 0.33 m | 0.82 m |
-| 연기 | 83 | 1.23 m | 3.06 m | 3.69 m |
+<p align="center">
+  <img src="docs/assets/perception/distance_error.png" alt="감지기가 어림한 거리와 정답 거리의 산점도 여섯 칸. 윗줄 Hotdog, 아랫줄 드론, 열은 불, 연기, 사람" width="820"><br>
+  <sub>가로축이 정답 거리, 세로축이 감지기가 어림한 거리다. 회색 선 위에 있으면 맞은 것이다. 윗줄이 Hotdog, 아랫줄이 드론이다.</sub>
+</p>
+
+| 기체 | 종류 | 감지 수 | 위치 오차 중앙값 | 90% | 최대 |
+|---|---|---|---|---|---|
+| Hotdog | 불 | 186 | 0.24 m | 0.63 m | 1.03 m |
+| Hotdog | 사람 | 390 | 0.10 m | 0.18 m | 0.95 m |
+| Hotdog | 연기 | 144 | 1.12 m | 2.31 m | 3.45 m |
+| 드론 (앞 카메라) | 불 | 916 | 0.19 m | 0.55 m | 1.07 m |
+| 드론 (앞 카메라) | 사람 | 2029 | 0.08 m | 0.14 m | 0.33 m |
+| 드론 (앞 카메라) | 연기 | 1202 | 1.24 m | 2.51 m | 3.79 m |
+| 드론 (아래 카메라) | 사람 | 161 | 0.09 m | 0.14 m | 0.18 m |
+
+연기는 천장에 넓게 깔린 덩어리라 보이는 부분의 가운데가 전체의 가운데와 다르다. 연기의 위치는 알림과 지도 표시에만 쓴다.
 
 큰불은 불꽃이 2 m 가까이 퍼져 있어 문틈으로 일부만 보이면 중심 어림이 어긋난다. 임무에서는 다가가며 여러 번 보고 다듬어서, 임무가 끝났을 때 임무 쪽이 아는 위치와 정답의 차이는 불이 평균 5~7 cm, 사람이 평균 9~14 cm 였다. 드론은 화재 시나리오 스무 가지에서 화재 층 55개를 놓치거나 잘못 짚은 적이 없다.
 
@@ -366,7 +383,7 @@ Body 카메라는 640x360, 세로 시야각 75도이고 초당 5장을 본다. �
 <table>
   <tr>
     <td width="50%" align="center"><img src="docs/images/drone.png" alt="불이 난 6층 앞을 올라가는 정찰 드론"><br><sub>불이 난 6층 앞을 올라가는 정찰 드론.</sub></td>
-    <td width="50%" align="center"><img src="docs/assets/objects/team_split.gif" alt="같은 순간에 서로 다른 층에서 일하는 Hotdog1 과 Hotdog2"><br><sub>같은 순간의 Hotdog1(8층)과 Hotdog2(6층). 각자의 추적 카메라다.</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/objects/team_split.mp4"><img src="docs/assets/objects/team_split.gif" alt="같은 시각에 서로 다른 층에서 불을 끄는 Hotdog1 과 Hotdog2"></a><br><sub>같은 시각에 8층의 Hotdog1 과 6층의 Hotdog2 가 각자 불을 끈다 (추적 카메라, 실제 속도).</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/people.png" alt="사람을 기다리는 Hotdog2, 계단을 내려가는 사람들, 인도와 옥상에 모인 사람들"><br><sub>사람이 지나가기를 기다리는 Hotdog2, 비상계단을 내려가는 사람들, 건물 밖과 옥상에 모인 사람들.</sub></td>
@@ -410,6 +427,11 @@ Body 카메라는 640x360, 세로 시야각 75도이고 초당 5장을 본다. �
 | 19 | 층 배정 | 어느 로봇이 어느 층을 맡았는지 |
 | 20 | **층별 현황** | 층마다 로봇이 안에서 찾은 것(점)과 드론이 밖에서 본 것(숫자). 한 줄을 누르면 지도가 그 층으로 바뀐다 |
 | 21 | 정답 줄 | 시뮬레이터가 아는 불과 사람의 수, 대피 현황 |
+
+<p align="center">
+  <img src="docs/assets/hud/button_states.png" alt="맨 윗줄을 세 시점에 잘라 쌓은 그림. 시작 전에는 정찰 개시와 임무 개시, 진행 중에는 일시정지와 모두 일시정지, 끝난 뒤에는 임무 끝 두 개가 보인다" width="820"><br>
+  <sub>4번과 5번 단추의 글자는 상태에 따라 바뀐다. 위부터 시작 전, 진행 중, 임무가 끝난 뒤다.</sub>
+</p>
 
 `autostart:=false` 로 띄우면 모두 기다리는 상태로 시작한다. 드론만 "정찰 개시" 로 먼저 보내 화재 층을 본 뒤 로봇을 한 대씩 "출동" 시킬 수도 있고, "임무 개시" 로 한 번에 시작할 수도 있다.
 

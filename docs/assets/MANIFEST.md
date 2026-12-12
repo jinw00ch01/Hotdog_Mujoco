@@ -12,6 +12,23 @@ README 와 docs 에 넣을 그림 · 영상과, 그것을 만든 명령을 적�
   `rl/building_*.gif` 는 480 px · 8 fps, `perception/*_detect.gif` 와 `objects/team_split.gif` 는 8 fps, `hud/hud_tour.gif` 는 8 fps 다. 색 수는 32 ~ 64색이다.
   더 좋은 화질이 필요하면 같은 이름의 mp4 를 쓰거나, 표의 명령에서 `limit` · `tries` 를 키워 다시 만들면 된다.
 
+## 0. 데모 영상, 첫 기록, HUD 표시 (`docs/assets/demo/`, `history/`, `hud/`)
+
+이 묶음은 시뮬레이션을 새로 돌리지 않고 저장소에 있던 그림과 데모 영상에서 만들었다.
+
+| 파일 | 내용 | 만든 방법 | 크기 |
+|---|---|---|---|
+| `demo/hotdog_demo.mp4` | 최종 데모 영상 `hotdog_demo_v3.mp4` 그대로 (md5 `cad94476...`) | `scripts/make_demo_video.py` 로 만든 영상을 복사 | 9분 16초, 18.3 MB |
+| `demo/demo_preview.gif` | 데모 영상에서 장면 몇 개를 잘라 이은 README 맨 앞의 미리보기 | `ffmpeg` 로 잘라 이어 붙이고 palettegen / paletteuse | 600x338, 10 fps, 15.3초, 4.7 MB |
+| `history/first_commit_overview.png` | 첫 커밋 `c80496a` (2026-12-10, 3층 건물)의 `docs/images/overview.png` 그대로 | `git show c80496a:docs/images/overview.png` | 0.3 MB |
+| `hud/annotated_overview.png` | HUD 전체 화면에 누르는 곳(빨간 동그라미, 둥근 테두리)과 읽는 곳(파란 상자) 21곳의 번호를 그린 것 | `python3 scripts/media/annotate_hud.py` (재료: `docs/images/hud.png`) | 1600x900 |
+| `hud/annotated_drone.png` | 드론을 골랐을 때의 화면에 달라지는 곳 10곳의 번호를 그린 것 | 같은 명령 (재료: `docs/images/hud_drone.png`) | 1600x900 |
+| `hud/annotated_header.png`, `annotated_map.png`, `annotated_camera.png`, `annotated_alerts.png`, `annotated_fire.png` | 전체 화면 그림을 구역별로 잘라 낸 것 (번호 1~5, 6~10, 11~14, 15~16, 17~21) | 같은 명령 | - |
+| `hud/button_states.png` | 맨 윗줄을 세 시점에 잘라 위아래로 쌓은 것: 시작 전 (정찰 개시 / 임무 개시), 진행 중 (일시정지 / 모두 일시정지), 임무가 끝난 뒤 (임무 끝) | `hotdog_demo_hud.mp4` (데모 영상의 HUD 녹화)의 2초, 60초, 389초 장면을 `ffmpeg` 로 뽑아 Pillow 로 자름 | 1728x364 |
+
+- 번호와 상자 자리는 1600x900 화면 그림에서 잰 좌표로 `annotate_hud.py` 안에 적혀 있다. 화면 배치가 바뀌면 `scripts/hud_capture.py --rects` 로 요소들의 자리를 뽑아 보고 `annotate_hud.py` 의 표를 고친다 (`--rects 이름.json` 으로 `{번호: [x0, y0, x1, y1]}` 을 넘겨도 된다).
+- 번호의 뜻은 [Web HUD](../engineering/web-hud.md)의 표에 있다.
+
 ## 1. 강화학습 (`docs/assets/rl/`)
 
 ### 학습 기록 (노트북 `logs/walk/`, gitignore 라 저장소에는 없다)
