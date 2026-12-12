@@ -39,9 +39,10 @@
 
 ### 둘러보기 영상
 
+https://github.com/user-attachments/assets/cdd0a589-af33-4eff-af66-b7ee430b3105
+
 <p align="center">
-  <a href="../assets/hud/hud_tour.mp4"><img src="../assets/hud/hud_tour.gif" alt="HUD 의 단추를 차례로 누르는 영상. 누를 자리에 빨간 테두리가 먼저 보이고 아래 띠에 설명이 뜬다" width="820"></a><br>
-  <sub>대기 화면에서 시작해 단추를 차례로 누른다 (6배속). 그림을 누르면 실제 속도 84초 영상이 열린다. 누를 자리의 빨간 테두리와 아래의 설명 띠는 영상에 덧붙인 것이고 HUD 에는 없다.</sub>
+  <sub>대기 화면에서 시작해 단추를 차례로 누른다 (84초, 실제 속도). 누를 자리의 빨간 테두리와 아래의 설명 띠는 영상에 덧붙인 것이고 HUD 에는 없다.</sub>
 </p>
 
 | 영상 시각 | 누르는 것 | 일어나는 일 |

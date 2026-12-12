@@ -19,7 +19,7 @@ README 와 docs 에 넣을 그림 · 영상과, 그것을 만든 명령을 적�
 | 파일 | 내용 | 만든 방법 | 크기 |
 |---|---|---|---|
 | `demo/hotdog_demo.mp4` | 최종 데모 영상 `hotdog_demo_v3.mp4` 그대로 (md5 `cad94476...`) | `scripts/make_demo_video.py` 로 만든 영상을 복사 | 9분 16초, 18.3 MB |
-| `demo/demo_preview.gif` | 데모 영상에서 장면 몇 개를 잘라 이은 README 맨 앞의 미리보기 | `ffmpeg` 로 잘라 이어 붙이고 palettegen / paletteuse | 600x338, 10 fps, 15.3초, 4.7 MB |
+| `demo/demo_preview.gif` | 데모 영상에서 장면 몇 개를 잘라 이은 미리보기 (README 맨 앞에 있었고, 지금은 전체 영상 재생기로 바뀌어 쓰이지 않는다. 5절) | `ffmpeg` 로 잘라 이어 붙이고 palettegen / paletteuse | 600x338, 10 fps, 15.3초, 4.7 MB |
 | `history/first_commit_overview.png` | 첫 커밋 `c80496a` (2026-12-10, 3층 건물)의 `docs/images/overview.png` 그대로 | `git show c80496a:docs/images/overview.png` | 0.3 MB |
 | `hud/annotated_overview.png` | HUD 전체 화면에 누르는 곳(빨간 동그라미, 둥근 테두리)과 읽는 곳(파란 상자) 21곳의 번호를 그린 것 | `python3 scripts/media/annotate_hud.py` (재료: `docs/images/hud.png`) | 1600x900 |
 | `hud/annotated_drone.png` | 드론을 골랐을 때의 화면에 달라지는 곳 10곳의 번호를 그린 것 | 같은 명령 (재료: `docs/images/hud_drone.png`) | 1600x900 |
@@ -159,6 +159,7 @@ README 와 docs 에 넣을 그림 · 영상과, 그것을 만든 명령을 적�
 | `drone_parts.png` | Skydio X2 두 칸: 왼쪽 이착륙장 위, 오른쪽 1.2 m 높이에 떠 있는 모습을 아래에서 본 것. 카메라는 모양이 없어서 자리에 파란 동그라미 | 같은 명령 | 없음 | - | 1608x700 (칸 800x700) | "이착륙장 위", "비행 중 (아래에서 본 모습)", 앞 카메라 자리 (화각 70°), 아래 카메라 자리 (화각 80°), 이착륙장 |
 | `props_catalog.png` | `hotdog/world/props.py` 의 소품 40가지를 하나씩 빈 바닥에 세운 목록: 실내 29, 거리 7, 옥상 4. 묶음 안에서는 축척이 같다 (주변 건물만 따로) | `MUJOCO_GL=egl ../../.venv/bin/python props_catalog.py` | 없음 | - | 1840x2392 (칸 300x225) | 칸마다 한글 이름, 함수 이름, 크기 (가로 x 세로 x 높이 m). 묶음 제목에 칸의 가로 폭: 실내 약 4.9 m, 거리 약 12.3 m (주변 건물 칸은 약 37 m), 옥상 약 6.3 m |
 | `fire_normal.gif` | 6층 북쪽 방의 보통 불(크기 1.05배)이 일렁인다. 사람 눈높이(1.45 m) 카메라 | `MUJOCO_GL=egl ../../.venv/bin/python objects_stills.py` (이 표의 그림 가운데 `people_evacuate.gif` 만 `--only people_evacuate` 로 따로) | 씨앗 1, `fire_6f_n3`, 임무는 돌리지 않음 | 실제 속도 | 640x360, 10 fps, 4초, 1.5 MB | "보통 불 (6층) · 실제 속도" |
+| `fire_normal.png` | 위 영상의 1초 지점 한 장. `world-and-objects.md` 의 불 표에 쓴다 | `ffmpeg -ss 1 -i build/readme_media/objects/fire_normal.mp4 -frames:v 1 fire_normal.png` | 씨앗 1, `fire_6f_n3` | - | 800x450 | 영상과 같음 |
 | `fire_big.png` | 6층 로비의 큰불: 천장까지 닿는 불기둥과 짙은 연기 | 같은 명령 | 씨앗 1, `fire_6f_lobby` | - | 1280x720 | "큰불 (6층 로비) · 크기 1.9배 · 체력 300" |
 | `fire_stair.png` | 비상계단 계단참(5층 바닥에서 1.35 m 위)의 불과 그 위의 연기. 5층 계단 앞에서 올려다본 모습 | 같은 명령 | 씨앗 1, `fire_5f_stairs` | - | 1280x720 | "계단참의 불 (5층과 6층 사이)" |
 | `ember.png` | 같은 불을 세기 1.0 / 0.2 / 0 으로 놓은 세 칸: 처음 그대로 → 속불꽃과 잉걸불(바닥의 빛나는 원판)만 → 꺼져서 그을음 자국만 | 같은 명령 | 씨앗 1, `fire_6f_n3` | - | 1936x480 (칸 640x480) | "세기 1.0: 처음 그대로", "세기 0.2: 속불꽃과 잉걸불", "세기 0: 꺼짐 (그을음만 남음)" |
@@ -271,4 +272,33 @@ README 와 docs 에 넣을 그림 · 영상과, 그것을 만든 명령을 적�
 읽기만 하는 것: 상태(`#state`), 층 · 모의 시간 · 걸은 거리(고도) · 배속, 연결 표시 "시뮬레이터" · "노드" (노드가 안 보이면 `#link-mission` 의 title 에 이름이 뜬다), 지도와 범례, 센서 칸 여섯,
 카메라 그림과 그 아래 칩, 숫자 칸 넷 (불 발견 · 진화 완료 · 사람 발견 · 연기), 겨눈 불의 칸(`#target`: 이름, 층 · 거리, 불의 세기 막대), 층 나누기 글(`#plan`), 맨 아래의 정답 글(`#truth`).
 창 크기를 바꾸면 지도를 다시 그린다.
+
+## 5. README 와 문서에서 재생되는 영상 (GitHub 첨부 주소)
+
+GitHub 은 저장소 안의 mp4 경로를 `<video>` 로 적어도 재생기를 만들어 주지 않는다 (렌더할 때 지운다). 재생기가 되는 것은 GitHub 편집 화면에 파일을 끌어다 놓아 받는
+`https://github.com/user-attachments/assets/…` 주소뿐이다. 그래서 영상 13개를 그렇게 올리고, README 와 `docs/engineering/` 의 gif 자리를 그 주소로 바꿨다 (2026-12-12).
+주소를 한 줄에 홀로 적으면 재생기가 되고, 표의 칸 안에서는 앞뒤에 빈 줄을 두면 된다. `|` 표 안에서는 `<video src="주소"></video>` 로 적는다.
+
+| 올린 파일 | 주소 | 원본 | 크기 | 쓰인 곳 |
+|---|---|---|---|---|
+| `hotdog_demo.mp4` | `https://github.com/user-attachments/assets/98cdac58-07bb-4f71-997c-40c69cc5ad09` | `demo/hotdog_demo.mp4` 를 10 MB 아래로 다시 인코딩한 것 (아래 명령) | 1280x720, 20 fps, 9분 16초, 9.2 MB | README 맨 앞 |
+| `train_stages.mp4` | `https://github.com/user-attachments/assets/d67424eb-d0f9-47f9-ba33-f0b13ba1bc0f` | `rl/train_stages.mp4` | 1280x480, 30 fps, 40.2초, 1.5 MB | README, locomotion-rl |
+| `stairs_stages.mp4` | `https://github.com/user-attachments/assets/fae0dd17-f4c8-4bda-9b85-1cd50b6d8d38` | `rl/stairs_stages.mp4` | 1440x540, 30 fps, 9.0초, 0.4 MB | README, locomotion-rl |
+| `building_stairs.mp4` | `https://github.com/user-attachments/assets/88d265a9-0b66-4716-87aa-2a61cdb78aef` | `rl/building_stairs.mp4` | 960x540, 30 fps, 15.7초, 1.0 MB | README, locomotion-rl |
+| `building_walk.mp4` | `https://github.com/user-attachments/assets/d9ced019-e7f8-4e4b-8a03-dee1ef1dc449` | `rl/building_walk.mp4` | 960x540, 30 fps, 15.0초, 1.1 MB | README, locomotion-rl |
+| `hotdog_detect.mp4` | `https://github.com/user-attachments/assets/a3d5b60d-5512-4463-836c-47d165123bbd` | `perception/hotdog_detect.mp4` | 800x450, 20 fps, 22.0초, 1.4 MB | README, perception |
+| `drone_detect.mp4` | `https://github.com/user-attachments/assets/f43aedd8-619e-47ae-863e-2b8762da70a8` | `perception/drone_detect.mp4` | 960x540, 30 fps, 34.5초, 2.9 MB | README, perception |
+| `lidar.mp4` | `https://github.com/user-attachments/assets/58224211-9cfb-413e-bacd-1e403759bb25` | `build/readme_media/perception/lidar.mp4` (`lidar_view.py` 가 gif 를 만들기 전에 쓰는 영상, 저장소에는 없다) | 936x594, 10 fps, 8.0초, 1.2 MB | README, perception |
+| `fire_normal.mp4` | `https://github.com/user-attachments/assets/00aec1fd-a46f-4912-8e01-f3afd70041eb` | `build/readme_media/objects/fire_normal.mp4` (`objects_stills.py` 의 중간 영상, 저장소에는 없다) | 800x450, 15 fps, 6.0초, 0.3 MB | README, world-and-objects |
+| `fire_extinguish.mp4` | `https://github.com/user-attachments/assets/07378d60-bf6d-4eae-b00d-ef51b8573e6d` | `objects/fire_extinguish.mp4` | 800x450, 15 fps, 7.6초, 0.3 MB | README, world-and-objects |
+| `people_evacuate.mp4` | `https://github.com/user-attachments/assets/c73330de-1804-481f-b9cb-b64f4589355f` | `build/readme_media/objects/people_evacuate.mp4` (`objects_stills.py --only people_evacuate` 의 중간 영상, 저장소에는 없다) | 960x540, 15 fps, 10.0초, 0.3 MB | README, world-and-objects |
+| `team_split.mp4` | `https://github.com/user-attachments/assets/72a39ab8-429b-4797-a804-eda03a37dc26` | `objects/team_split.mp4` | 1280x360, 15 fps, 9.2초, 0.7 MB | README |
+| `hud_tour.mp4` | `https://github.com/user-attachments/assets/cdd0a589-af33-4eff-af66-b7ee430b3105` | `hud/hud_tour.mp4` | 1280x772, 10 fps, 1분 24초, 2.5 MB | README, web-hud |
+
+- 계정이 올릴 수 있는 영상은 하나에 10 MB 까지다. 데모 영상 원본은 18.3 MB 라서 길이 · 해상도는 그대로 두고 초당 20장, 평균 131 kbit/s 로 다시 인코딩해 올렸다 (9분 16초 전체):
+  `ffmpeg -i docs/assets/demo/hotdog_demo.mp4 -an -vf fps=20 -c:v libx264 -preset veryslow -tune animation -b:v 131k -pass 1 -f mp4 /dev/null` 뒤 같은 인자에 `-pass 2 -pix_fmt yuv420p -movflags +faststart hotdog_demo.mp4`.
+  저장소의 `demo/hotdog_demo.mp4` 는 원본 그대로다.
+- 올린 파일은 저장소가 아니라 GitHub 의 첨부 저장소에 있다. 영상을 다시 만들면 새로 올려 주소를 바꿔야 한다 (이슈 작성 화면에 끌어다 놓으면 주소가 생기고, 이슈를 등록하지 않아도 된다).
+- 로그인하지 않은 사람에게도 재생되는 것을 `claude/project-thread-i27tw3` 브랜치의 README 화면에서 확인했다 (영상 13개 모두 재생기로 렌더, 주소가 206 으로 응답).
+- gif 파일들(`demo/demo_preview.gif`, `rl/*.gif`, `perception/*.gif`, `objects/*.gif`, `hud/hud_tour.gif`)은 이제 README 와 문서에서 쓰이지 않지만 지우지 않았다.
 
