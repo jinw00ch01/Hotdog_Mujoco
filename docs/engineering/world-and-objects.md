@@ -98,7 +98,7 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불, 연기, 물은 도�
 
 | 종류 | 모습 | 만든 방법 | 규칙 |
 |---|---|---|---|
-| 보통 불 | <video src="https://github.com/user-attachments/assets/00aec1fd-a46f-4912-8e01-f3afd70041eb" width="200"></video> | 겹친 타원체 불꽃 여덟 갈래, 바닥의 숯 자국, 주위를 물들이는 주황빛 광원 | HP 100. 물 구슬 하나에 1/3 씩 준다. 300개가 맞으면 꺼진다 |
+| 보통 불 | <img src="../assets/objects/fire_normal.png" alt="일렁이는 보통 불" width="200"> | 겹친 타원체 불꽃 여덟 갈래, 바닥의 숯 자국, 주위를 물들이는 주황빛 광원 | HP 100. 물 구슬 하나에 1/3 씩 준다. 300개가 맞으면 꺼진다 |
 | 큰불 | <img src="../assets/objects/fire_big.png" alt="천장까지 닿는 큰불" width="200"> | 크기 1.7~2.2배의 불기둥과 짙은 연기 (그림은 6층 로비, 1.9배) | HP 300. 층마다 두 곳(방 하나, 로비)에 있다 |
 | 계단참의 불 | <img src="../assets/objects/fire_stair.png" alt="계단참에서 타는 불" width="200"> | 계단참(반 층 위)에 놓인 불. 열에 넷은 불꽃이 작고(크기 0.6배) 연기가 짙은 불씨다 | 로봇이 계단 앞에 서서 4 m 거리, 반 층 위로 물을 쏘아 끈다. 끄면 계단참의 연기가 걷힌다 |
 | 실내 연기 | <img src="../images/office_fire.png" alt="방 안의 불과 천장 아래 연기" width="200"> | 반투명 타원체 덩어리 여럿. 반지름 1.3~2.8 m 로 천장 아래에 퍼져 있다 | 위치는 알림과 지도 표시에만 쓴다 |
@@ -111,11 +111,22 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불, 연기, 물은 도�
   <sub>같은 불의 세기 1.0, 0.2, 0. 세기 0.2 에서는 속불꽃과 바닥의 잉걸불만 남고, 꺼지면 그을음 자국만 남는다.</sub>
 </p>
 
+<table>
+<tr>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/00aec1fd-a46f-4912-8e01-f3afd70041eb
+
+<sub>6층 북쪽 방의 보통 불이 일렁인다 (씨앗 1, 6초, 실제 속도).</sub>
+</td>
+<td width="50%" align="center">
+
 https://github.com/user-attachments/assets/07378d60-bf6d-4eae-b00d-ef51b8573e6d
 
-<p align="center">
-  <sub>Hotdog1 이 8층 방 문 앞에서 보통 불을 끈다 (씨앗 1, 실제 속도). 257.2초에 쏘기 시작해 262.4초에 꺼진다. 물 구슬의 운동과 맞음 판정은 <a href="water-cannon.md">물대포와 소화</a>에 있다.</sub>
-</p>
+<sub>Hotdog1 이 8층 방 문 앞에서 보통 불을 끈다 (씨앗 1, 실제 속도). 257.2초에 쏘기 시작해 262.4초에 꺼진다. 물 구슬의 운동과 맞음 판정은 <a href="water-cannon.md">물대포와 소화</a>에 있다.</sub>
+</td>
+</tr>
+</table>
 
 ## 사람
 

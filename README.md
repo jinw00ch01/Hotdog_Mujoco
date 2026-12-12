@@ -198,15 +198,9 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불과 연기는 충돌�
 
 <table>
   <tr>
-<td width="25%" align="center">
-
-https://github.com/user-attachments/assets/00aec1fd-a46f-4912-8e01-f3afd70041eb
-
-<sub><b>보통 불.</b> HP 100. 물 구슬 300개를 맞으면 꺼진다 (6초, 실제 속도).</sub>
-</td>
-    <td width="25%" align="center"><img src="docs/assets/objects/fire_big.png" alt="천장까지 닿는 큰불"><br><sub><b>큰불.</b> 불꽃이 천장까지 닿는다. HP 300. 층마다 두 곳.</sub></td>
-    <td width="25%" align="center"><img src="docs/assets/objects/fire_stair.png" alt="계단참의 불"><br><sub><b>계단참의 불.</b> 반 층 위에 있다. 계단 앞에 서서 4 m 거리에서 쏘아 끈다.</sub></td>
-    <td width="25%" align="center"><img src="docs/assets/objects/smoke_window.png" alt="창밖으로 새는 연기"><br><sub><b>창밖 연기.</b> 불이 난 6층과 8층의 창틈 일곱 곳에서 새는 연기. 드론이 밖에서 보는 단서다.</sub></td>
+    <td width="33%" align="center"><img src="docs/assets/objects/fire_big.png" alt="천장까지 닿는 큰불"><br><sub><b>큰불.</b> 불꽃이 천장까지 닿는다. HP 300. 층마다 두 곳.</sub></td>
+    <td width="33%" align="center"><img src="docs/assets/objects/fire_stair.png" alt="계단참의 불"><br><sub><b>계단참의 불.</b> 반 층 위에 있다. 계단 앞에 서서 4 m 거리에서 쏘아 끈다.</sub></td>
+    <td width="33%" align="center"><img src="docs/assets/objects/smoke_window.png" alt="창밖으로 새는 연기"><br><sub><b>창밖 연기.</b> 불이 난 6층과 8층의 창틈 일곱 곳에서 새는 연기. 드론이 밖에서 보는 단서다.</sub></td>
   </tr>
 </table>
 
@@ -215,11 +209,22 @@ https://github.com/user-attachments/assets/00aec1fd-a46f-4912-8e01-f3afd70041eb
   <sub>HP 가 줄면 불꽃 갈래가 하나씩 사라진다. 왼쪽부터 세기 1.0, 0.2, 0 이다. 꺼진 자리에는 그을음만 남는다.</sub>
 </p>
 
+<table>
+<tr>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/00aec1fd-a46f-4912-8e01-f3afd70041eb
+
+<sub><b>보통 불.</b> HP 100. 물 구슬 300개를 맞으면 꺼진다 (6초, 실제 속도).</sub>
+</td>
+<td width="50%" align="center">
+
 https://github.com/user-attachments/assets/07378d60-bf6d-4eae-b00d-ef51b8573e6d
 
-<p align="center">
-  <sub>8층에서 불 하나를 끄는 Hotdog1 (실제 속도, 쏘기 시작해서 꺼질 때까지 5.2초). 물은 노즐에서 1초에 90개씩 나가는 구슬이다. 포물선으로 날아가 불의 부피에 들어간 구슬만큼 HP 가 준다. 벽이나 가구에 먼저 닿으면 튀고 만다.</sub>
-</p>
+<sub>8층에서 불 하나를 끄는 Hotdog1 (실제 속도, 쏘기 시작해서 꺼질 때까지 5.2초). 물은 노즐에서 1초에 90개씩 나가는 구슬이다. 포물선으로 날아가 불의 부피에 들어간 구슬만큼 HP 가 준다. 벽이나 가구에 먼저 닿으면 튀고 만다.</sub>
+</td>
+</tr>
+</table>
 
 ### 사람
 
