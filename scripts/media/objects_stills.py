@@ -279,7 +279,7 @@ def people_evacuate(st: Stage, start=62.0, seconds=10.0):
     video.close()
     cr = st.scene.crowd
     st.note("people_evacuate", start=start, seconds=seconds, out=[w.p.name for w in cr.walkers if w.p.role == "evacuate" and w.z < 0.5 and w.y < 0.5],
-            gif=fit_gif(tmp, OUT / "people_evacuate.gif"))
+            gif=fit_gif(tmp, OUT / "people_evacuate.gif", limit=1.6, tries=((720, 10, 64), (640, 10, 64), (640, 10, 48))))
 
 
 def drone_pad_street(st: Stage):

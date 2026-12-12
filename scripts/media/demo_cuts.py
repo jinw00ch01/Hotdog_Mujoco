@@ -44,7 +44,7 @@ def fire_extinguish(start=256.0, seconds=7.6, fps=15):
         video.write(im)
     video.close()
     print("fire_extinguish.mp4", round(recode(tmp, OUT / "fire_extinguish.mp4", crf=24), 2), "MB")
-    print("fire_extinguish.gif", fit_gif(tmp, OUT / "fire_extinguish.gif", limit=3.0, tries=((640, 12, 64), (640, 10, 64), (640, 10, 48))))
+    print("fire_extinguish.gif", fit_gif(tmp, OUT / "fire_extinguish.gif", limit=2.4, tries=((640, 10, 64), (640, 10, 48), (640, 8, 48))))
 
 
 def team_split(start=355.0, seconds=9.2, fps=15):
@@ -63,7 +63,7 @@ def team_split(start=355.0, seconds=9.2, fps=15):
         video.write(sheet)
     video.close()
     print("team_split.mp4", round(recode(tmp, OUT / "team_split.mp4", crf=24), 2), "MB")
-    print("team_split.gif", fit_gif(tmp, OUT / "team_split.gif", limit=3.0, tries=((800, 10, 64), (800, 8, 64), (800, 8, 48),
+    print("team_split.gif", fit_gif(tmp, OUT / "team_split.gif", limit=2.4, tries=((800, 8, 48), (720, 8, 48),
                                                                                   (640, 8, 48))))
 
 

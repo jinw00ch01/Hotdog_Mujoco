@@ -283,13 +283,13 @@ def compose(layout: str, work: Path, names: list[str]) -> None:
     if layout == "train":
         # mp4: 단계를 차례로 이어 붙인다. gif: 처음 · 가운데 · 마지막 세 단계를 위아래로 쌓는다
         subprocess.run(ff + inputs + ["-filter_complex", "".join(f"[{i}:v]" for i in range(k)) + f"concat=n={k}:v=1[v]",
-                                      "-map", "[v]", *enc, "-crf", "25", str(out / "train_stages.mp4")], check=True)
+                                      "-map", "[v]", *enc, "-crf", "28", str(out / "train_stages.mp4")], check=True)
         pick = [names[1], names[len(names) // 2], names[-1]] if k >= 3 else names
         stack = work / "stack.mp4"
         subprocess.run(ff + [x for n in pick for x in ("-i", str(work / f"{n}.mp4"))] +
                        ["-filter_complex", "".join(f"[{i}:v]" for i in range(len(pick))) + f"vstack=inputs={len(pick)}[v]",
                         "-map", "[v]", *enc, "-crf", "18", str(stack)], check=True)
-        print("train_stages.gif", round(to_gif(stack, out / "train_stages.gif", width=720, fps=10, colors=80), 2), "MB", pick)
+        print("train_stages.gif", round(to_gif(stack, out / "train_stages.gif", width=640, fps=10, colors=64), 2), "MB", pick)
     else:
         row = work / "row.mp4"
         subprocess.run(ff + inputs + ["-filter_complex", "".join(f"[{i}:v]" for i in range(k)) + f"hstack=inputs={k}[v]",

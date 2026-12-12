@@ -69,18 +69,19 @@ def hotdog(robot: str, start: float, seconds: float, lead: float, tail: float):
     src = SRC / f"{robot}.mp4"
     print("hotdog_detect.mp4", recode(src, OUT / "hotdog_detect.mp4", crf=25, start=start - lead - t0, duration=seconds + lead + tail), "MB",
           f"({start - lead:.1f} ~ {start + seconds + tail:.1f} s)")
-    print("hotdog_detect.gif", fit_gif(src, OUT / "hotdog_detect.gif", start=start - t0, duration=seconds, tries=TRIES), f"({start:.1f} ~ {start + seconds:.1f} s)")
+    print("hotdog_detect.gif", fit_gif(src, OUT / "hotdog_detect.gif", start=start - t0, duration=seconds, limit=3.9,
+                                     tries=((640, 10, 48), (640, 8, 48), (640, 8, 32))), f"({start:.1f} ~ {start + seconds:.1f} s)")
 
 
 def drone(front, down, scan_end: float):
     t0 = first_time("drone")
     f, d = SRC / "drone_front.mp4", SRC / "drone_down.mp4"
     whole = [(f, 0.0, front[1] - t0), (d, front[1] - t0, down[1] - front[1]), (f, down[1] - t0, scan_end - down[1])]
-    print("drone_detect.mp4", concat(whole, OUT / "drone_detect.mp4", crf=27), "MB",
+    print("drone_detect.mp4", concat(whole, OUT / "drone_detect.mp4", crf=31), "MB",
           f"(앞 {t0:.1f} ~ {front[1]:.1f}, 아래 {front[1]:.1f} ~ {down[1]:.1f}, 앞 {down[1]:.1f} ~ {scan_end:.1f} s)")
     tmp = SRC / "drone_gif.mp4"
     concat([(f, front[0] - t0, front[1] - front[0]), (d, down[0] - t0, down[1] - down[0])], tmp, crf=18)
-    print("drone_detect.gif", fit_gif(tmp, OUT / "drone_detect.gif", limit=4.0, tries=((640, 10, 64), (640, 10, 48), (640, 8, 48))),
+    print("drone_detect.gif", fit_gif(tmp, OUT / "drone_detect.gif", limit=3.4, tries=((640, 10, 48), (640, 8, 48), (640, 8, 32))),
           f"(앞 {front[0]:.1f} ~ {front[1]:.1f} s, 아래 {down[0]:.1f} ~ {down[1]:.1f} s)")
 
 
