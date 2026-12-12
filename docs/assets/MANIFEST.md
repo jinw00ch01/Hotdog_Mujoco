@@ -185,7 +185,7 @@ README 와 docs 에 넣을 그림 · 영상과, 그것을 만든 명령을 적�
 
 ## 4. 웹 HUD (`docs/assets/hud/`)
 
-`annotated_*.png` 일곱 장은 이 표에 없다. README 를 쓰는 쪽에서 `scripts/media/annotate_hud.py` 로 만든 그림이다.
+`annotated_*.png` 와 `button_states.png` 는 0절에 있다 (번호를 붙인 그림과 단추 상태 그림). 이 절은 살아 있는 HUD 를 찍은 화면과 영상이다.
 
 ### 먼저 알아 둘 것
 
