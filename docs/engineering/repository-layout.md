@@ -35,3 +35,7 @@
 | `ros2/hotdog_hud/` | 웹 HUD 노드 (rclpy + 표준 라이브러리 HTTP 서버)와 화면(`web/`: HTML · CSS · 자바스크립트, 바깥 라이브러리 없음). 드론 · Hotdog1 · Hotdog2 를 골라 보고 개시 명령을 보낸다 |
 | `policies/walk.npz` | 학습한 보행 정책 (관측 정규화 + MLP 가중치) |
 | `scripts/` | 뷰어, 미리보기 렌더, Go2 받기, 보행 학습(`train_walk.py`), 단 높이별 평가(`eval_walk.py`), 건물 보행 시험(`walk_test.py`), 계단 반복 시험(`stair_soak.py`), 드론 정찰(`drone_scan.py`), 임무(`mission.py`), 카메라 감지 평가(`perception_test.py`), ROS 2 빌드 · 실행 · 시험(`ros_build.sh`, `ros_up.sh`, `ros_sim.py`, `ros_test.py`), HUD 화면 찍기와 녹화(`hud_capture.py`), 데모 영상의 카메라 녹화(`demo_record.py`)와 잘라 붙이기(`make_demo.py`) |
+| `scripts/media/` | README 와 문서의 그림 · 영상을 만드는 스크립트: 학습 단계별 영상(`rl_stages.py`), 학습 곡선(`rl_curves.py`), 학습 지형(`rl_terrain.py`), 높이 스캔(`rl_height_scan.py`), HUD 화면에 번호 붙이기(`annotate_hud.py`). 만든 명령은 `docs/assets/MANIFEST.md` 에 있다 |
+| `docs/engineering/` | 주제별 기술 문서 ([문서 목록](README.md)) |
+| `docs/images/` | 장면 그림 (뷰어와 임무에서 뽑은 것) |
+| `docs/assets/` | README 맨 앞의 데모 영상, 강화학습 · 인식 · HUD · 오브젝트 그림과 영상 |
