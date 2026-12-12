@@ -11,7 +11,7 @@ README 와 docs 에 넣을 그림 · 영상과, 그것을 만든 명령을 적�
 
 ## 0. 데모 영상, 첫 기록, HUD 표시 (`docs/assets/demo/`, `history/`, `hud/`)
 
-이 묶음은 노트북이 아니라 저장소와 프로젝트 파일만으로 만들었다 (시뮬레이션을 새로 돌리지 않았다).
+이 묶음은 시뮬레이션을 새로 돌리지 않고 저장소에 있던 그림과 데모 영상에서 만들었다.
 
 | 파일 | 내용 | 만든 방법 | 크기 |
 |---|---|---|---|
@@ -21,6 +21,7 @@ README 와 docs 에 넣을 그림 · 영상과, 그것을 만든 명령을 적�
 | `hud/annotated_overview.png` | HUD 전체 화면에 누르는 곳(빨간 동그라미, 둥근 테두리)과 읽는 곳(파란 상자) 21곳의 번호를 그린 것 | `python3 scripts/media/annotate_hud.py` (재료: `docs/images/hud.png`) | 1600x900 |
 | `hud/annotated_drone.png` | 드론을 골랐을 때의 화면에 달라지는 곳 10곳의 번호를 그린 것 | 같은 명령 (재료: `docs/images/hud_drone.png`) | 1600x900 |
 | `hud/annotated_header.png`, `annotated_map.png`, `annotated_camera.png`, `annotated_alerts.png`, `annotated_fire.png` | 전체 화면 그림을 구역별로 잘라 낸 것 (번호 1~5, 6~10, 11~14, 15~16, 17~21) | 같은 명령 | - |
+| `hud/button_states.png` | 맨 윗줄을 세 시점에 잘라 위아래로 쌓은 것: 시작 전 (정찰 개시 / 임무 개시), 진행 중 (일시정지 / 모두 일시정지), 임무가 끝난 뒤 (임무 끝) | `hotdog_demo_hud.mp4` (데모 영상의 HUD 녹화)의 2초, 60초, 389초 장면을 `ffmpeg` 로 뽑아 Pillow 로 자름 | 1728x364 |
 
 - 번호와 상자 자리는 1600x900 화면 그림에서 잰 좌표로 `annotate_hud.py` 안에 적혀 있다. 화면 배치가 바뀌면 `scripts/hud_capture.py --rects` 로 요소들의 자리를 뽑아 보고 `annotate_hud.py` 의 표를 고친다 (`--rects 이름.json` 으로 `{번호: [x0, y0, x1, y1]}` 을 넘겨도 된다).
 - 번호의 뜻은 [Web HUD](../engineering/web-hud.md)의 표에 있다.
