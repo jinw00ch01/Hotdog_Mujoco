@@ -82,11 +82,6 @@
 
 `scripts/ros_up.sh autostart:=false` 로 띄우면 모두 기다리는 상태로 시작한다. 기본값으로 띄우면 임무가 바로 시작돼서 단추는 "모두 일시정지" 부터 보인다.
 
-<p align="center">
-  <img src="../assets/hud/button_states.png" alt="단추 글자가 바뀌는 순서" width="100%"><br>
-  <sub>위에서부터 대기, 진행 중, 일시정지, 임무 끝일 때의 맨 윗줄이다.</sub>
-</p>
-
 단추를 누르면 브라우저가 `/api/command` 로 `{command, unit}` 을 보내고, HUD 노드가 그것을 `team/command` 토픽으로 낸다. 명령은 `start`, `pause`, `resume` 셋이고 `unit` 이 비어 있으면 모두에게 간다.
 
 ## 지도
@@ -174,23 +169,22 @@ MJPEG 영상이다. 상자의 색은 불이 빨강, 연기가 회색, 사람이 
 ## 알림
 
 <p align="center">
-  <img src="../assets/hud/annotated_alerts_fire.png" alt="알림과 화재 현황 카드에 번호를 붙인 그림" width="100%">
+  <img src="../assets/hud/annotated_alerts.png" alt="알림 카드에 번호를 붙인 그림" width="70%">
 </p>
 
 ### 15. 알림 목록
 
 불 발견, 소화 시작, 불 꺼짐, 사람 발견, 계단 진입, 층 도착, 층 수색 끝, 사람을 기다림, 드론의 "불 보임" 과 "화재 층 확인" 같은 사건이 새 것부터 위에 쌓인다. 줄마다 모의 시간, 누구의 사건인지, 층, 내용이 있다. 한 줄을 누르면 따라가기가 꺼지고 지도가 그 층으로 가서 사건이 난 자리에 동그라미가 퍼지는 표시를 잠깐 그린다. 400건까지 남긴다.
 
-<p align="center">
-  <img src="../assets/hud/annotated_alert_clicked.png" alt="알림을 누른 뒤의 지도" width="100%"><br>
-  <sub>알림 한 줄을 누른 직후다. 지도가 그 층으로 바뀌고 그 자리에 표시가 뜬다.</sub>
-</p>
-
 ### 16. 고른 대상만
 
 체크하면 고른 대상의 알림만 남긴다. 옆의 숫자는 전체 알림 건수다.
 
 ## 화재 현황
+
+<p align="center">
+  <img src="../assets/hud/annotated_fire.png" alt="화재 현황 카드에 번호를 붙인 그림" width="45%">
+</p>
 
 ### 17. 화재 현황 숫자
 
@@ -226,9 +220,11 @@ MJPEG 영상이다. 상자의 색은 불이 빨강, 연기가 회색, 사람이 
 위 그림들은 `scripts/hud_capture.py` 로 찍었다. 헤드리스 크롬으로 HUD 를 열어 한 장을 찍거나 영상으로 녹화한다.
 
 ```bash
-# Hotdog1 이 물을 쏘는 순간의 화면 한 장과, 화면 요소들의 자리(JSON)
-.venv/bin/python scripts/hud_capture.py --out hud.png --rects hud.json \
+# Hotdog1 이 물을 쏘는 순간의 화면 한 장
+.venv/bin/python scripts/hud_capture.py --out docs/images/hud.png \
     --unit hotdog1 --when "m => m.units.hotdog1.cannon.spray"
+# 번호 붙이기 (docs/assets/hud/ 에 저장)
+python3 scripts/media/annotate_hud.py
 ```
 
-`--rects` 는 번호를 붙일 요소들의 화면 좌표를 JSON 으로 남긴다. 번호와 동그라미는 그 좌표로 `scripts/media/annotate_hud.py` 가 그린다. 영상 녹화는 [설치와 실행](getting-started.md#데모-영상-만들기)에 있다.
+영상 녹화는 [설치와 실행](getting-started.md#데모-영상-만들기)에 있다.

@@ -414,11 +414,6 @@ Body 카메라는 640x360, 세로 시야각 75도이고 초당 5장을 본다. �
 `autostart:=false` 로 띄우면 모두 기다리는 상태로 시작한다. 드론만 "정찰 개시" 로 먼저 보내 화재 층을 본 뒤 로봇을 한 대씩 "출동" 시킬 수도 있고, "임무 개시" 로 한 번에 시작할 수도 있다.
 
 <p align="center">
-  <img src="docs/assets/hud/button_states.png" alt="대기, 진행 중, 일시정지, 임무 끝일 때의 맨 윗줄 단추" width="900"><br>
-  <sub>단추의 글자는 상태에 따라 바뀐다. 위에서부터 대기, 진행 중, 일시정지, 임무 끝이다.</sub>
-</p>
-
-<p align="center">
   <img src="docs/assets/hud/annotated_drone.png" alt="드론을 고른 관제 화면" width="900"><br>
   <sub>드론을 고르면 상태 줄, 센서 타일, 카메라 탭이 드론의 것으로 바뀐다.</sub>
 </p>
