@@ -8,9 +8,10 @@ Hotdog 의 걷기와 계단 오르기는 강화학습으로 배운 정책 하나
 
 학습은 화면을 그리지 않는 GPU 환경(MuJoCo Warp)에서 Go2 4096대로 한다. 학습 도중 100회마다 체크포인트가 저장되므로, 그 체크포인트들을 numpy 정책으로 내보내고 같은 학습 지형 조각을 CPU MuJoCo 에 다시 만들어 돌려서 영상을 찍었다. 물리 간격(4 ms), 마찰 원뿔, PD 이득(kp 50, kd 0.5), 제어 주기(50 Hz), 높이 스캔은 학습 환경과 같게 맞췄다. 학습 때와 달리 명령은 "앞으로 0.6 m/s" 하나이고 마찰, 질량, 이득을 흔들지 않으며 밀지 않는다. 넘어진 로봇은 1초 누워 있다가 출발 자리로 돌아간다.
 
+https://github.com/user-attachments/assets/d67424eb-d0f9-47f9-ba33-f0b13ba1bc0f
+
 <p align="center">
-  <a href="../assets/rl/train_stages.mp4"><img src="../assets/rl/train_stages.gif" alt="학습 지형 위의 Go2 14대를 학습 100회, 300회, 최종 정책으로 본 영상. 100회에서는 넘어지고 최종에서는 모두 걷는다" width="720"></a><br>
-  <sub>위에서부터 갱신 100회, 300회, 최종(3000 + 1500회)의 정책이다. 난이도 6 줄의 울퉁불퉁한 칸(왼쪽, 요철 ±4.3 cm, 8대)과 오르는 계단 칸(오른쪽, 단 13.3 cm, 6대)에서 같은 자세로 출발한다. 학습 때처럼 행동에 탐색 잡음을 섞었다. 그림을 누르면 0회와 1000회까지 담은 <a href="../assets/rl/train_stages.mp4">40초 영상</a>이 열린다.</sub>
+  <sub>학습 전(0회), 갱신 100회, 300회, 1000회, 최종(3000 + 1500회)의 정책이 8초씩 차례로 나온다 (40초, 실제 속도). 난이도 6 줄의 울퉁불퉁한 칸(왼쪽, 요철 ±4.3 cm, 8대)과 오르는 계단 칸(오른쪽, 단 13.3 cm, 6대)에서 같은 자세로 출발한다. 학습 때처럼 행동에 탐색 잡음을 섞었다.</sub>
 </p>
 
 | 단계 | 넘어진 횟수 | 넘어진 로봇 | 8초 동안 간 거리 평균 | 최소 |
@@ -23,9 +24,10 @@ Hotdog 의 걷기와 계단 오르기는 강화학습으로 배운 정책 하나
 
 잡음 없이 돌리면 0회 정책은 가만히 서 있다 (이동 0.01 m). 100회는 넘어짐 4번에 0.51 m, 300회는 4번에 2.55 m, 1000회는 0번에 4.11 m, 최종은 0번에 4.77 m 다.
 
+https://github.com/user-attachments/assets/fae0dd17-f4c8-4bda-9b85-1cd50b6d8d38
+
 <p align="center">
-  <a href="../assets/rl/stairs_stages.mp4"><img src="../assets/rl/stairs_stages.gif" alt="단 높이 14.9 cm 계단에서 학습 300회, 1000회, 최종 정책을 나란히 놓은 영상" width="900"></a><br>
-  <sub>난이도 7 의 오르는 계단 칸 (단 14.9 cm, 디딤판 28.3 cm, 10단). 건물 계단은 단 15 cm, 디딤판 28 cm 다. Go2 3대, 잡음 없음.</sub>
+  <sub>난이도 7 의 오르는 계단 칸 (단 14.9 cm, 디딤판 28.3 cm, 10단). 왼쪽부터 300회, 1000회, 최종 정책이다 (9초, 실제 속도). 건물 계단은 단 15 cm, 디딤판 28 cm 다. Go2 3대, 잡음 없음.</sub>
 </p>
 
 | 단계 | 넘어진 횟수 | 9초 동안 간 거리 평균 | 최소 |
@@ -48,10 +50,25 @@ Hotdog 의 걷기와 계단 오르기는 강화학습으로 배운 정책 하나
 
 ## 건물에서 걷는 모습
 
+<table>
+<tr>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/88d265a9-0b66-4716-87aa-2a61cdb78aef
+
+<sub>1층 계단 앞에서 2층까지 0.7 m/s 로 오른다. 15.7초가 걸린다.</sub>
+</td>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/d9ced019-e7f8-4e4b-8a03-dee1ef1dc449
+
+<sub>로비에서 서 있기, 앞으로 0.8 m/s, 뒤로 0.5 m/s, 왼쪽 옆걸음 0.4 m/s, 왼쪽 회전 1 rad/s 를 차례로 따른다.</sub>
+</td>
+</tr>
+</table>
+
 <p align="center">
-  <a href="../assets/rl/building_stairs.mp4"><img src="../assets/rl/building_stairs.gif" alt="건물의 비상계단을 1층에서 2층으로 오르는 Hotdog" width="48%"></a>
-  <a href="../assets/rl/building_walk.mp4"><img src="../assets/rl/building_walk.gif" alt="로비에서 앞으로, 뒤로, 옆으로 걷고 제자리에서 도는 Hotdog" width="48%"></a><br>
-  <sub>최종 정책(<code>policies/walk.npz</code>)을 건물 장면에서 돌린 것이다. 왼쪽은 1층 계단 앞에서 2층까지 0.7 m/s 로 오르는 모습이고 15.7초가 걸린다. 오른쪽은 로비에서 서 있기, 앞으로 0.8 m/s, 뒤로 0.5 m/s, 왼쪽 옆걸음 0.4 m/s, 왼쪽 회전 1 rad/s 를 차례로 따르는 모습이다. 둘 다 실제 속도다.</sub>
+  <sub>최종 정책(<code>policies/walk.npz</code>)을 건물 장면에서 돌린 것이다. 둘 다 실제 속도다.</sub>
 </p>
 
 <p align="center">

@@ -15,11 +15,10 @@
 
 **바로 가기** · [맵과 오브젝트](docs/engineering/world-and-objects.md) · [보행 강화학습](docs/engineering/locomotion-rl.md) · [객체 탐지와 거리 측정](docs/engineering/perception.md) · [Web HUD](docs/engineering/web-hud.md) · [시작하기](docs/engineering/getting-started.md) · [문서 목록](docs/engineering/README.md)
 
-<!-- GitHub 편집 화면에 docs/assets/demo/hotdog_demo.mp4 를 끌어다 놓으면 user-attachments 주소가 생긴다. 그 주소를 이 줄 아래에 한 줄로 적으면 재생기가 뜬다. -->
+https://github.com/user-attachments/assets/98cdac58-07bb-4f71-997c-40c69cc5ad09
 
 <p align="center">
-  <a href="docs/assets/demo/hotdog_demo.mp4"><img src="docs/assets/demo/demo_preview.gif" alt="데모 영상에서 뽑은 장면들. 외벽을 훑는 드론, 계단을 오르는 Hotdog, 불을 끄는 Hotdog, 관제 화면" width="900"></a><br>
-  <sub>최종 데모 영상에서 뽑은 15초다. 그림을 누르면 전체 영상(9분 16초, <a href="docs/assets/demo/hotdog_demo.mp4">저장소의 파일</a>)이 열린다. 6층과 8층에 불이 난 시나리오를 두 번 돌렸다. 앞 2분 40초쯤은 드론과 Hotdog 두 대의 카메라를 나란히 놓은 실제 속도 장면과 관제 화면 설명이고, 뒤 6분 30초쯤은 관제 화면(Web HUD)의 "임무 개시" 단추로 시작한 실행을 2배속으로 담았다.</sub>
+  <sub>최종 데모 영상 (9분 16초). 6층과 8층에 불이 난 시나리오를 두 번 돌렸다. 앞 2분 40초쯤은 드론과 Hotdog 두 대의 카메라를 나란히 놓은 실제 속도 장면과 관제 화면 설명이고, 뒤 6분 30초쯤은 관제 화면(Web HUD)의 "임무 개시" 단추로 시작한 실행을 2배속으로 담았다. 재생기가 보이지 않으면 <a href="docs/assets/demo/hotdog_demo.mp4">저장소의 파일</a>로 볼 수 있다.</sub>
 </p>
 
 ---
@@ -199,7 +198,12 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불과 연기는 충돌�
 
 <table>
   <tr>
-    <td width="25%" align="center"><img src="docs/assets/objects/fire_normal.gif" alt="일렁이는 보통 불"><br><sub><b>보통 불.</b> HP 100. 물 구슬 300개를 맞으면 꺼진다.</sub></td>
+<td width="25%" align="center">
+
+https://github.com/user-attachments/assets/00aec1fd-a46f-4912-8e01-f3afd70041eb
+
+<sub><b>보통 불.</b> HP 100. 물 구슬 300개를 맞으면 꺼진다 (6초, 실제 속도).</sub>
+</td>
     <td width="25%" align="center"><img src="docs/assets/objects/fire_big.png" alt="천장까지 닿는 큰불"><br><sub><b>큰불.</b> 불꽃이 천장까지 닿는다. HP 300. 층마다 두 곳.</sub></td>
     <td width="25%" align="center"><img src="docs/assets/objects/fire_stair.png" alt="계단참의 불"><br><sub><b>계단참의 불.</b> 반 층 위에 있다. 계단 앞에 서서 4 m 거리에서 쏘아 끈다.</sub></td>
     <td width="25%" align="center"><img src="docs/assets/objects/smoke_window.png" alt="창밖으로 새는 연기"><br><sub><b>창밖 연기.</b> 불이 난 6층과 8층의 창틈 일곱 곳에서 새는 연기. 드론이 밖에서 보는 단서다.</sub></td>
@@ -211,8 +215,9 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불과 연기는 충돌�
   <sub>HP 가 줄면 불꽃 갈래가 하나씩 사라진다. 왼쪽부터 세기 1.0, 0.2, 0 이다. 꺼진 자리에는 그을음만 남는다.</sub>
 </p>
 
+https://github.com/user-attachments/assets/07378d60-bf6d-4eae-b00d-ef51b8573e6d
+
 <p align="center">
-  <a href="docs/assets/objects/fire_extinguish.mp4"><img src="docs/assets/objects/fire_extinguish.gif" alt="Hotdog1 이 방 문 앞에서 물 구슬을 쏘아 불을 끄는 장면" width="560"></a><br>
   <sub>8층에서 불 하나를 끄는 Hotdog1 (실제 속도, 쏘기 시작해서 꺼질 때까지 5.2초). 물은 노즐에서 1초에 90개씩 나가는 구슬이다. 포물선으로 날아가 불의 부피에 들어간 구슬만큼 HP 가 준다. 벽이나 가구에 먼저 닿으면 튀고 만다.</sub>
 </p>
 
@@ -221,7 +226,12 @@ MuJoCo 는 연소와 유체를 계산하지 않는다. 불과 연기는 충돌�
 <table>
   <tr>
     <td width="55%" align="center"><img src="docs/assets/objects/people_kinds.png" alt="서 있는 사람, 쓰러진 사람, 걷는 사람, 손을 흔드는 사람"><br><sub><b>사람의 모습.</b> 왼쪽부터 서 있는 사람, 쓰러진 사람, 층 안을 돌아다니는 사람, 옥상에서 손을 흔드는 사람. 씨앗 1 에는 47명이 있다 (서 있는 17, 쓰러진 1, 돌아다니는 10, 대피하는 17, 옥상 2).</sub></td>
-    <td width="45%" align="center"><img src="docs/assets/objects/people_evacuate.gif" alt="대피하는 사람들"><br><sub><b>대피.</b> 3층에서 내려온 사람이 1층 출입구로 나온다 (실제 속도). 아래 계단에 불이 없으면 이렇게 1층으로 내려가 인도에 모이고, 막혔으면 옥상으로 올라간다.</sub></td>
+<td width="45%" align="center">
+
+https://github.com/user-attachments/assets/c73330de-1804-481f-b9cb-b64f4589355f
+
+<sub><b>대피.</b> 3층에서 내려온 사람이 1층 출입구로 나온다 (10초, 실제 속도). 아래 계단에 불이 없으면 이렇게 1층으로 내려가 인도에 모이고, 막혔으면 옥상으로 올라간다.</sub>
+</td>
   </tr>
 </table>
 
@@ -240,14 +250,16 @@ Hotdog 의 걷기와 계단 오르기는 PPO 로 학습한 정책 하나가 맡�
 
 학습은 화면을 그리지 않는 GPU 환경에서 Go2 4096대로 했다. 아래 영상은 학습 도중 100회마다 저장된 체크포인트를 꺼내, 같은 학습 지형을 CPU MuJoCo 에 다시 만들어 돌려서 찍었다.
 
-<p align="center">
-  <a href="docs/assets/rl/train_stages.mp4"><img src="docs/assets/rl/train_stages.gif" alt="학습 지형 위의 Go2 14대를 학습 100회, 300회, 최종 정책으로 본 영상. 100회에서는 넘어지고 최종에서는 모두 걷는다" width="720"></a><br>
-  <sub>연습 중인 정책. 위에서부터 갱신 100회, 300회, 최종(3000 + 1500회)의 정책이다. 왼쪽은 울퉁불퉁한 바닥, 오른쪽은 오르는 계단(단 13.3 cm)이고 14대 모두 "앞으로 0.6 m/s" 명령을 받는다. 8초 동안 100회 정책은 6대가 넘어지며 평균 0.8 m 를 갔고, 최종 정책은 한 대도 넘어지지 않고 4.8 m 를 갔다. 그림을 누르면 0회와 1000회까지 담은 <a href="docs/assets/rl/train_stages.mp4">40초 영상</a>이 열린다.</sub>
-</p>
+https://github.com/user-attachments/assets/d67424eb-d0f9-47f9-ba33-f0b13ba1bc0f
 
 <p align="center">
-  <a href="docs/assets/rl/stairs_stages.mp4"><img src="docs/assets/rl/stairs_stages.gif" alt="단 높이 14.9 cm 계단에서 학습 300회, 1000회, 최종 정책을 나란히 놓은 영상" width="900"></a><br>
-  <sub>건물 계단과 거의 같은 단 높이 14.9 cm 의 학습 계단. 9초 동안 300회 정책은 1.3 m, 1000회 정책은 3.0 m, 최종 정책은 5.2 m 를 가서 계단을 다 오른다.</sub>
+  <sub>연습 중인 정책 (40초, 실제 속도). 학습 전(0회), 갱신 100회, 300회, 1000회, 최종(3000 + 1500회)의 정책이 8초씩 차례로 나온다. 왼쪽은 울퉁불퉁한 바닥, 오른쪽은 오르는 계단(단 13.3 cm)이고 14대 모두 "앞으로 0.6 m/s" 명령을 받는다. 8초 동안 100회 정책은 6대가 넘어지며 평균 0.8 m 를 갔고, 최종 정책은 한 대도 넘어지지 않고 4.8 m 를 갔다.</sub>
+</p>
+
+https://github.com/user-attachments/assets/fae0dd17-f4c8-4bda-9b85-1cd50b6d8d38
+
+<p align="center">
+  <sub>건물 계단과 거의 같은 단 높이 14.9 cm 의 학습 계단 (실제 속도). 왼쪽부터 300회, 1000회, 최종 정책이다. 9초 동안 300회 정책은 1.3 m, 1000회 정책은 3.0 m, 최종 정책은 5.2 m 를 가서 계단을 다 오른다.</sub>
 </p>
 
 | 항목 | 내용 |
@@ -272,11 +284,26 @@ Hotdog 의 걷기와 계단 오르기는 PPO 로 학습한 정책 하나가 맡�
   <sub>학습 지형 200칸(168 m x 88 m). 열은 평지 1, 울퉁불퉁한 바닥 2, 오르는 계단 12, 내려가는 계단 5 이고 행이 난이도다. 명령대로라면 갔어야 할 거리의 80% 를 가면 어려운 칸으로, 절반도 못 가면 쉬운 칸으로 옮긴다.</sub>
 </p>
 
+<table>
+<tr>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/88d265a9-0b66-4716-87aa-2a61cdb78aef
+
+<sub>1층에서 2층으로 오르는 비상계단 (단 15 cm, 15.7초, 실제 속도).</sub>
+</td>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/d9ced019-e7f8-4e4b-8a03-dee1ef1dc449
+
+<sub>로비에서 서 있기, 앞, 뒤, 옆, 제자리 회전 명령을 차례로 따른다 (15초, 실제 속도).</sub>
+</td>
+</tr>
+</table>
+
 <p align="center">
-  <a href="docs/assets/rl/building_stairs.mp4"><img src="docs/assets/rl/building_stairs.gif" alt="건물의 비상계단을 1층에서 2층으로 오르는 Hotdog" width="32%"></a>
-  <a href="docs/assets/rl/building_walk.mp4"><img src="docs/assets/rl/building_walk.gif" alt="로비에서 앞으로, 뒤로, 옆으로 걷고 제자리에서 도는 Hotdog" width="32%"></a>
-  <img src="docs/assets/rl/height_scan.png" alt="계단을 오르는 Hotdog 와 발밑 높이 스캔 135점" width="32%"><br>
-  <sub>학습한 정책을 건물에서 돌린 것이다. 왼쪽은 1층에서 2층으로 오르는 비상계단(단 15 cm, 15.7초), 가운데는 로비에서 앞, 뒤, 옆, 제자리 회전 명령을 차례로 따르는 모습, 오른쪽은 정책이 보는 발밑 높이 스캔 135점(하늘색)이다.</sub>
+  <img src="docs/assets/rl/height_scan.png" alt="계단을 오르는 Hotdog 와 발밑 높이 스캔 135점" width="560"><br>
+  <sub>위의 두 영상은 학습한 정책을 건물에서 돌린 것이다. 이 그림은 계단을 오르는 동안 정책이 보는 발밑 높이 스캔 135점(하늘색)이다.</sub>
 </p>
 
 | 시험 | 결과 |
@@ -314,21 +341,33 @@ Hotdog 와 드론은 카메라로 불, 연기, 사람을 찾고 거리를 잰다
 
 ### Hotdog
 
-<p align="center">
-  <a href="docs/assets/perception/hotdog_detect.mp4"><img src="docs/assets/perception/hotdog_detect.gif" alt="Hotdog2 의 Body 카메라 영상. 불, 연기, 사람에 상자와 거리가 붙어 있고 로봇이 불로 다가간다" width="48%"></a>
-  <img src="docs/images/detections.png" alt="여러 자리에서 본 감지 결과" width="48%"><br>
-  <sub>왼쪽은 6층에서 불로 다가가는 Hotdog2 의 Body 카메라다 (실제 속도, 누르면 22초 영상). 상자 위 숫자가 거리이고 빨강은 불, 회색은 연기, 파랑은 사람이다. 8.5초 동안 가장 가까운 불까지의 거리가 5.2 m 에서 1.9 m 로 준다. 오른쪽은 여러 자리에서 본 감지 결과다.</sub>
-</p>
+<table>
+<tr>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/a3d5b60d-5512-4463-836c-47d165123bbd
+
+<sub>6층에서 불로 다가가는 Hotdog2 의 Body 카메라 (22초, 실제 속도). 상자 위 숫자가 거리이고 빨강은 불, 회색은 연기, 파랑은 사람이다. 영상의 6.5초부터 15초 사이에 가장 가까운 불까지의 거리가 5.2 m 에서 1.9 m 로 줄고, 11초쯤부터 물을 쏜다.</sub>
+</td>
+<td width="50%" align="center"><img src="docs/images/detections.png" alt="여러 자리에서 본 감지 결과"><br><sub>여러 자리에서 본 감지 결과.</sub></td>
+</tr>
+</table>
 
 Body 카메라는 640x360, 세로 시야각 75도이고 초당 5장을 본다. 불은 10 m, 연기는 9 m, 사람은 8 m 안의 것만 믿는다. 로봇이 있는 층의 것만 받는다. 그림 한 장을 보는 데 평균 8 ms 다.
 
 라이다는 광선 360개를 `mj_multiRay` 로 한 번에 쏘아 둘레의 장애물까지 거리를 잰다 (15 m, 10 Hz). 걸어 다니는 사람은 사람 추적기가 맡는다. 라이다 자리에서 7 m 안에 있고 시선이 벽에 막히지 않는 사람의 자리와 속도를 10 Hz 로 낸다.
 
-<p align="center">
-  <img src="docs/assets/perception/lidar.gif" alt="8층을 위에서 본 그림. 걸어가는 Hotdog1 에서 라이다 광선 360개가 벽과 가구까지 뻗는다" width="48%">
-  <img src="docs/assets/perception/people_tracker.png" alt="같은 그림의 한 순간. 반지름 7 m 원 안의 사람 세 명이 Hotdog1 과 초록 선으로 이어져 있다" width="48%"><br>
-  <sub>왼쪽은 8층을 걷는 Hotdog1 의 라이다다 (실제 속도). 하늘색 선이 광선 360개이고 파란 점이 맞은 곳이다. 오른쪽은 사람 추적기의 한 순간이다. 초록 원(반지름 7 m) 안에서 가리지 않고 보인 사람 3명(3.3 m, 4.1 m, 6.9 m)이 초록 점이다.</sub>
-</p>
+<table>
+<tr>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/58224211-9cfb-413e-bacd-1e403759bb25
+
+<sub>8층을 걷는 Hotdog1 의 라이다 (8초, 실제 속도). 하늘색 선이 광선 360개이고 파란 점이 맞은 곳이다.</sub>
+</td>
+<td width="50%" align="center"><img src="docs/assets/perception/people_tracker.png" alt="같은 그림의 한 순간. 반지름 7 m 원 안의 사람 세 명이 Hotdog1 과 초록 선으로 이어져 있다"><br><sub>사람 추적기의 한 순간. 초록 원(반지름 7 m) 안에서 가리지 않고 보인 사람 3명(3.3 m, 4.1 m, 6.9 m)이 초록 점이다.</sub></td>
+</tr>
+</table>
 
 ### 드론
 
@@ -337,11 +376,17 @@ Body 카메라는 640x360, 세로 시야각 75도이고 초당 5장을 본다. �
   <sub>드론 앞 카메라. 세그멘테이션은 반투명한 유리도 불투명하게 그린다. (b) 유리를 넣고 그리면 유리(초록)가 화면의 54.8% 를 덮어 창밖 연기만 보인다. (c) 유리를 빼고 그리면 안의 불, 연기, 사람이 보인다. (d) 이 한 장에서 감지 22개가 나왔다 (불 5, 연기 6, 사람 6, 창밖 연기 5).</sub>
 </p>
 
-<p align="center">
-  <a href="docs/assets/perception/drone_detect.mp4"><img src="docs/assets/perception/drone_detect.gif" alt="정찰 중인 드론의 카메라 영상. 창 너머의 불, 연기, 사람과 옥상의 사람에 상자, 층, 거리가 붙어 있다" width="48%"></a>
-  <img src="docs/images/drone_scan.png" alt="정찰 중인 드론 카메라의 여섯 장면" width="48%"><br>
-  <sub>왼쪽은 정찰 중인 드론의 카메라다 (실제 속도, 누르면 정찰 전체 34.5초 영상). 앞 4초는 남쪽 외벽을 따라 올라가는 앞 카메라이고 뒤 3초는 옥상의 두 사람을 내려다보는 아래 카메라다. 상자에 종류, 층, 거리가 적힌다. 오른쪽은 정찰의 여섯 장면이다.</sub>
-</p>
+<table>
+<tr>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/f43aedd8-619e-47ae-863e-2b8762da70a8
+
+<sub>정찰 중인 드론의 카메라 (34.5초, 실제 속도). 남쪽 외벽을 따라 올라가는 앞 카메라(0 ~ 12.9초), 옥상의 두 사람을 내려다보는 아래 카메라(12.9 ~ 19.6초), 내려오는 앞 카메라(19.6초부터) 순서다. 상자에 종류, 층, 거리가 적힌다.</sub>
+</td>
+<td width="50%" align="center"><img src="docs/images/drone_scan.png" alt="정찰 중인 드론 카메라의 여섯 장면"><br><sub>정찰의 여섯 장면.</sub></td>
+</tr>
+</table>
 
 드론 카메라는 960x540 이고 30 m 안의 불과 연기, 22 m 안의 사람을 받는다. 층은 본 것의 높이로 정한다. 같은 층의 가까운 감지를 묶어 세 번 이상 보인 것만 믿고, 불이나 실내 연기가 확인된 층을 화재 층으로 보고한다.
 
@@ -383,7 +428,12 @@ Hotdog 는 층마다 빈 자리 200곳(모두 2000곳)에, 드론은 외벽 앞 
 <table>
   <tr>
     <td width="50%" align="center"><img src="docs/images/drone.png" alt="불이 난 6층 앞을 올라가는 정찰 드론"><br><sub>불이 난 6층 앞을 올라가는 정찰 드론.</sub></td>
-    <td width="50%" align="center"><a href="docs/assets/objects/team_split.mp4"><img src="docs/assets/objects/team_split.gif" alt="같은 시각에 서로 다른 층에서 불을 끄는 Hotdog1 과 Hotdog2"></a><br><sub>같은 시각에 8층의 Hotdog1 과 6층의 Hotdog2 가 각자 불을 끈다 (추적 카메라, 실제 속도).</sub></td>
+<td width="50%" align="center">
+
+https://github.com/user-attachments/assets/72a39ab8-429b-4797-a804-eda03a37dc26
+
+<sub>같은 시각에 8층의 Hotdog1 과 6층의 Hotdog2 가 각자 불을 끈다 (추적 카메라, 9초, 실제 속도).</sub>
+</td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/people.png" alt="사람을 기다리는 Hotdog2, 계단을 내려가는 사람들, 인도와 옥상에 모인 사람들"><br><sub>사람이 지나가기를 기다리는 Hotdog2, 비상계단을 내려가는 사람들, 건물 밖과 옥상에 모인 사람들.</sub></td>
@@ -428,9 +478,10 @@ Hotdog 는 층마다 빈 자리 200곳(모두 2000곳)에, 드론은 외벽 앞 
 | 20 | **층별 현황** | 층마다 로봇이 안에서 찾은 것(점)과 드론이 밖에서 본 것(숫자). 한 줄을 누르면 지도가 그 층으로 바뀐다 |
 | 21 | 정답 줄 | 시뮬레이터가 아는 불과 사람의 수, 대피 현황 |
 
+https://github.com/user-attachments/assets/cdd0a589-af33-4eff-af66-b7ee430b3105
+
 <p align="center">
-  <a href="docs/assets/hud/hud_tour.mp4"><img src="docs/assets/hud/hud_tour.gif" alt="HUD 의 단추를 차례로 누르는 영상. 누를 자리에 빨간 테두리가 먼저 보이고 아래 띠에 설명이 뜬다" width="820"></a><br>
-  <sub>단추를 차례로 누르는 둘러보기 (6배속). 임무 개시, 카메라 탭, 대상 단추, 층 탭, 따라가기, 일시정지와 계속을 누른다. 누를 자리의 빨간 테두리와 아래의 설명 띠는 영상에 덧붙인 것이다. 그림을 누르면 실제 속도 84초 영상이 열린다.</sub>
+  <sub>단추를 차례로 누르는 둘러보기 (84초, 실제 속도). 임무 개시, 카메라 탭, 대상 단추, 층 탭, 따라가기, 일시정지와 계속을 누른다. 누를 자리의 빨간 테두리와 아래의 설명 띠는 영상에 덧붙인 것이다.</sub>
 </p>
 
 <p align="center">
